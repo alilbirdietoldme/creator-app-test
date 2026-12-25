@@ -810,8 +810,13 @@
     });
     mount.querySelectorAll('[data-del-broll]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        const clip = state.broll.find((b) => b.id === btn.dataset.delBroll);
+        if (!clip) return;
+        const label = clip.description || 'this B-roll clip';
+        if (!window.confirm(`Delete "${label}"? This cannot be undone.`)) return;
         state.broll = state.broll.filter((b) => b.id !== btn.dataset.delBroll);
         app.save();
+        app.toast('B-roll clip deleted.');
         renderBrollView(mount);
       });
     });
@@ -978,8 +983,13 @@
 
     mount.querySelectorAll('[data-del-pin]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        const pin = state.boards.find((p) => p.id === btn.dataset.delPin);
+        if (!pin) return;
+        const label = pin.title || 'this pin';
+        if (!window.confirm(`Delete "${label}"? This cannot be undone.`)) return;
         state.boards = state.boards.filter((p) => p.id !== btn.dataset.delPin);
         app.save();
+        app.toast('Pin deleted.');
         renderBoardsView(mount);
       });
     });
