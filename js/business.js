@@ -574,8 +574,13 @@
 
     mount.querySelectorAll('[data-del-idea]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        const idea = state.ideas.find((i) => i.id === btn.dataset.delIdea);
+        if (!idea) return;
+        const label = idea.title || idea.text || 'this idea';
+        if (!window.confirm(`Delete "${label}"? This cannot be undone.`)) return;
         state.ideas = state.ideas.filter((i) => i.id !== btn.dataset.delIdea);
         app.save();
+        app.toast('Idea deleted.');
         app.refresh();
       });
     });
