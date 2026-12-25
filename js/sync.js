@@ -388,8 +388,150 @@ create policy "Own sync row delete" on public.creator_sync
     return { autoConfigured };
   }
 
+  const STORAGE_BUCKET = 'creator-media';
+
+  const SUPABASE_STORAGE_SQL = `-- Optional: Enables direct audio/video/image uploads inside Posting Packs (1 GB free)
+-- Run in Supabase -> SQL Editor -> New Query -> Run
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('creator-media', 'creator-media', false, 52428800)
+on conflict (id) do nothing;
+
+drop policy if exists "Own creator media select" on storage.objects;
+drop policy if exists "Own creator media insert" on storage.objects;
+drop policy if exists "Own creator media update" on storage.objects;
+drop policy if exists "Own creator media delete" on storage.objects;
+
+create policy "Own creator media select" on storage.objects
+  for select using (
+    bucket_id = 'creator-media'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+create policy "Own creator media insert" on storage.objects
+  for insert with check (
+    bucket_id = 'creator-media'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+create policy "Own creator media update" on storage.objects
+  for update using (
+    bucket_id = 'creator-media'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+create policy "Own creator media delete" on storage.objects
+  for delete using (
+    bucket_id = 'creator-media'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );`;
+
+  function encodeStoragePath(path) {
+    return String(path || '')
+      .split('/')
+      .filter(Boolean)
+      .map(encodeURIComponent)
+      .join('/');
+  }
+
+  function sanitizeFilename(name) {
+    return String(name || 'file')
+      .replace(/[^a-zA-Z0-9._-]+/g, '_')
+      .replace(/_+/g, '_')
+      .slice(-80);
+  }
+
+  function inferKind(mime, filename) {
+    const m = String(mime || '').toLowerCase();
+    const f = String(filename || '').toLowerCase();
+    if (m.startsWith('audio/') || /\.(mp3|m4a|wav|aac|ogg|flac)$/i.test(f)) return 'audio';
+    if (m.startsWith('video/') || /\.(mp4|mov|webm|m4v|avi)$/i.test(f)) return 'video';
+    if (m.startsWith('image/') || /\.(png|jpe?g|gif|webp|heic)$/i.test(f)) return 'image';
+    return 'other';
+  }
+
+  async function uploadMediaFile(postId, file) {
+    if (!navigator.onLine) throw new Error('You appear to be offline. Reconnect to upload files.');
+    const cfg = await ensureFreshSession();
+    if (!cfg) throw new Error('Sign in to Cloud Sync in Settings first to upload files.');
+
+    const maxBytes = 50 * 1024 * 1024; // Supabase free-tier single-file limit (50 MB)
+    if (file.size > maxBytes) {
+      throw new Error('This file is over 50 MB (Supabase free plan limit). Upload it to Google Drive/iCloud and attach the link instead!');
+    }
+
+    const safeName = sanitizeFilename(file.name);
+    const storagePath = `${cfg.session.user.id}/${sanitizeFilename(postId)}/${Date.now()}_${safeName}`;
+    const url = `${cfg.url}/storage/v1/object/${STORAGE_BUCKET}/${encodeStoragePath(storagePath)}`;
+
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        apikey: cfg.anonKey,
+        Authorization: `Bearer ${cfg.session.access_token}`,
+        'Content-Type': file.type || 'application/octet-stream',
+        'x-upsert': 'true'
+      },
+      body: file
+    });
+
+    if (!res.ok) {
+      const errData = await parseJsonSafe(res);
+      const msg = (errData && (errData.message || errData.error || errData.msg)) || `Upload failed (${res.status}).`;
+      if (/bucket/i.test(msg) || res.status === 404) {
+        throw new Error('Storage bucket not set up yet. Open Settings → Automatic Cloud Sync → File Uploads Setup and run the one-time SQL in Supabase.');
+      }
+      throw new Error(msg);
+    }
+
+    return {
+      source: 'supabase',
+      storagePath,
+      name: file.name,
+      mime: file.type || '',
+      size: file.size,
+      kind: inferKind(file.type, file.name)
+    };
+  }
+
+  async function getSignedMediaUrl(storagePath, expiresIn) {
+    if (!navigator.onLine) throw new Error('Offline — cannot load cloud file right now.');
+    const cfg = await ensureFreshSession();
+    if (!cfg) throw new Error('Sign in to Cloud Sync in Settings to play or download uploaded files.');
+
+    const url = `${cfg.url}/storage/v1/object/sign/${STORAGE_BUCKET}/${encodeStoragePath(storagePath)}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: baseHeaders(cfg, cfg.session.access_token),
+      body: JSON.stringify({ expiresIn: expiresIn || 3600 })
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || !data || (!data.signedURL && !data.signedUrl)) {
+      throw new Error((data && (data.message || data.error)) || 'Could not open this cloud file.');
+    }
+    const rawSigned = data.signedURL || data.signedUrl;
+    if (/^https?:\/\//i.test(rawSigned)) return rawSigned;
+    const pathPart = rawSigned.startsWith('/storage/v1') ? rawSigned : `/storage/v1${rawSigned.startsWith('/') ? '' : '/'}${rawSigned}`;
+    return `${cfg.url}${pathPart}`;
+  }
+
+  async function deleteMediaFile(storagePath) {
+    if (!navigator.onLine) throw new Error('Offline — reconnect to delete the cloud file.');
+    const cfg = await ensureFreshSession();
+    if (!cfg) return { ok: false, skipped: true };
+
+    const url = `${cfg.url}/storage/v1/object/${STORAGE_BUCKET}/${encodeStoragePath(storagePath)}`;
+    const res = await fetch(url, {
+      method: 'DELETE',
+      headers: baseHeaders(cfg, cfg.session.access_token)
+    });
+    if (!res.ok && res.status !== 404) {
+      const errData = await parseJsonSafe(res);
+      throw new Error((errData && (errData.message || errData.error)) || `Could not delete cloud file (${res.status}).`);
+    }
+    return { ok: true };
+  }
+
   window.CloudSync = {
+    STORAGE_BUCKET,
     SUPABASE_SETUP_SQL,
+    SUPABASE_STORAGE_SQL,
     loadConfig,
     saveConfig,
     isConfigured,
@@ -403,6 +545,9 @@ create policy "Own sync row delete" on public.creator_sync
     pushState,
     pullState,
     schedulePush,
+    uploadMediaFile,
+    getSignedMediaUrl,
+    deleteMediaFile,
     buildSetupCode,
     applySetupCode,
     initAutoSync

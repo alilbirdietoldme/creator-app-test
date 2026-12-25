@@ -966,7 +966,9 @@
     const existing = postId ? appState.posts.find((p) => p.id === postId) : null;
     const isNew = !existing;
     const draft = existing
-      ? Object.assign({}, existing)
+      ? Object.assign({}, existing, {
+          attachments: Array.isArray(existing.attachments) ? existing.attachments.slice() : []
+        })
       : {
           id: S.uid('post'),
           isSample: false,
@@ -984,7 +986,8 @@
           seoKeywords: '',
           altText: '',
           productLink: '',
-          notes: ''
+          notes: '',
+          attachments: []
         };
 
     const modalRoot = document.getElementById('modalRoot');
@@ -1072,6 +1075,9 @@
               </div>
             `
             ).join('')}
+
+            <!-- Attachments (Links + Direct Supabase Storage Audio/Video/Image Uploads) -->
+            <section class="attachments-card" id="attachmentsMount" aria-label="Post attachments"></section>
           </div>
 
           <div class="modal-footer">
@@ -1105,7 +1111,8 @@
         platform: document.getElementById('packPlatform').value,
         postTypeId: document.getElementById('packType').value,
         pillar: document.getElementById('packPillar').value,
-        status: document.getElementById('packStatus').value
+        status: document.getElementById('packStatus').value,
+        attachments: draft.attachments.slice()
       };
       PACK_FIELDS.forEach((f) => {
         data[f.key] = document.getElementById(`field_${f.key}`).value;
@@ -1195,6 +1202,261 @@
       openTeleprompter(scriptText, document.getElementById('packTitle').value.trim() || 'Script');
     });
 
+    function formatFileSize(bytes) {
+      const n = Number(bytes || 0);
+      if (!n) return '';
+      if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
+      return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    function normalizeLinkUrl(raw) {
+      const u = String(raw || '').trim();
+      if (!u) return '';
+      if (/^https?:\/\//i.test(u)) return u;
+      return `https://${u}`;
+    }
+
+    function renderAttachmentsSection() {
+      const mount = document.getElementById('attachmentsMount');
+      if (!mount) return;
+      const list = draft.attachments || [];
+      const cloudReady = window.CloudSync && window.CloudSync.isSignedIn();
+
+      const itemsHTML = list.length
+        ? `<div class="att-list">
+            ${list
+              .map((att) => {
+                const isCloud = att.source === 'supabase';
+                const kindLabel = (att.kind || 'other').toUpperCase();
+                const displayName = att.label || att.name || 'Attachment';
+                const sizeTxt = att.size ? formatFileSize(att.size) : '';
+                return `
+                  <div class="att-item" data-att-card="${S.escapeHTML(att.id)}">
+                    <div class="att-item-top">
+                      <div class="att-info">
+                        <div class="att-title">${S.escapeHTML(displayName)}</div>
+                        <div class="att-meta">
+                          <span class="pill-tag pill-pillar">${S.escapeHTML(kindLabel)}</span>
+                          <span class="pill-tag pill-platform">${isCloud ? 'Uploaded File' : 'External Link'}</span>
+                          ${sizeTxt ? `<span>${S.escapeHTML(sizeTxt)}</span>` : ''}
+                        </div>
+                      </div>
+                      <div class="att-actions">
+                        ${
+                          isCloud
+                            ? `<button type="button" class="btn btn-blue-soft btn-sm" data-att-preview="${S.escapeHTML(att.id)}">${att.kind === 'audio' ? 'Play Audio' : att.kind === 'video' ? 'Play Video' : 'Preview'}</button>
+                               <button type="button" class="btn btn-soft btn-sm" data-att-download="${S.escapeHTML(att.id)}">Download</button>`
+                            : `<a href="${S.escapeHTML(normalizeLinkUrl(att.url))}" target="_blank" rel="noopener noreferrer" class="btn btn-blue-soft btn-sm">Open &nearr;</a>
+                               <button type="button" class="btn btn-soft btn-sm" data-att-copylink="${S.escapeHTML(att.id)}">Copy Link</button>`
+                        }
+                        <button type="button" class="btn btn-danger-soft btn-sm" data-att-del="${S.escapeHTML(att.id)}" aria-label="Remove attachment">&times;</button>
+                      </div>
+                    </div>
+                    <div class="att-preview-box" id="attPreview_${S.escapeHTML(att.id)}" hidden></div>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>`
+        : `<p style="margin:0;font-size:0.84rem;font-weight:700;color:var(--color-brown-soft);">No audio, video, or links attached yet. Add a Google Drive/iCloud link or upload a file directly below.</p>`;
+
+      mount.innerHTML = `
+        <div class="pack-field-head">
+          <span class="pack-field-label">Attachments (Audio, Video &amp; Links)</span>
+          <span class="counter-pill">${list.length} attached</span>
+        </div>
+        ${itemsHTML}
+        <div class="att-add-grid">
+          <div class="att-subbox">
+            <div class="att-subbox-title">Add a Link (Unlimited Space)</div>
+            <input type="text" id="attLinkLabel" class="input" placeholder="Label (e.g. Raw Video, Voiceover)" />
+            <input type="text" id="attLinkUrl" class="input" placeholder="Paste Google Drive, iCloud, Dropbox, or CapCut link" />
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <select id="attLinkKind" class="select" style="flex:1;min-width:110px;">
+                <option value="video">Video</option>
+                <option value="audio">Audio</option>
+                <option value="image">Image / Thumbnail</option>
+                <option value="other">Other</option>
+              </select>
+              <button type="button" class="btn btn-blue-soft btn-sm" id="attAddLinkBtn">+ Add Link</button>
+            </div>
+          </div>
+
+          <div class="att-subbox">
+            <div class="att-subbox-title">Upload File (Supabase — 1 GB Free)</div>
+            <input type="file" id="attFileInput" class="input" accept="audio/*,video/*,image/*" />
+            <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;">
+              <span style="font-size:0.74rem;font-weight:700;color:var(--color-brown-soft);">
+                ${cloudReady ? 'Max 50 MB per file. Private to your login.' : 'Sign in to Cloud Sync in Settings to upload.'}
+              </span>
+              <button type="button" class="btn btn-primary btn-sm" id="attUploadFileBtn">Upload File</button>
+            </div>
+            <div id="attUploadStatus" style="font-size:0.76rem;font-weight:800;color:var(--color-blue-deep);" hidden></div>
+          </div>
+        </div>
+      `;
+
+      // Add external link
+      document.getElementById('attAddLinkBtn').addEventListener('click', () => {
+        const rawUrl = document.getElementById('attLinkUrl').value.trim();
+        if (!rawUrl) {
+          showToast('Paste a link URL first.', { warn: true });
+          return;
+        }
+        const kind = document.getElementById('attLinkKind').value;
+        const label = document.getElementById('attLinkLabel').value.trim() || `${kind.charAt(0).toUpperCase() + kind.slice(1)} link`;
+        draft.attachments.push({
+          id: S.uid('att'),
+          source: 'link',
+          kind,
+          label,
+          url: normalizeLinkUrl(rawUrl),
+          createdAt: new Date().toISOString()
+        });
+        if (!isNew) {
+          const idx = appState.posts.findIndex((p) => p.id === draft.id);
+          if (idx !== -1) appState.posts[idx].attachments = draft.attachments.slice();
+          S.saveState(appState);
+        }
+        showToast('Link attached!');
+        renderAttachmentsSection();
+      });
+
+      // Upload real file to private Supabase Storage
+      document.getElementById('attUploadFileBtn').addEventListener('click', async () => {
+        const fileInp = document.getElementById('attFileInput');
+        const file = fileInp && fileInp.files && fileInp.files[0];
+        if (!file) {
+          showToast('Choose an audio, video, or image file first.', { warn: true });
+          return;
+        }
+        if (!window.CloudSync || !window.CloudSync.isSignedIn()) {
+          showToast('Sign in to Cloud Sync in Settings first to upload files.', { warn: true, duration: 4000 });
+          return;
+        }
+        const btn = document.getElementById('attUploadFileBtn');
+        const st = document.getElementById('attUploadStatus');
+        btn.disabled = true;
+        btn.textContent = 'Uploading...';
+        st.hidden = false;
+        st.style.color = 'var(--color-blue-deep)';
+        st.textContent = `Uploading ${file.name} (${formatFileSize(file.size)})...`;
+
+        try {
+          const meta = await window.CloudSync.uploadMediaFile(draft.id, file);
+          draft.attachments.push(Object.assign({
+            id: S.uid('att'),
+            label: file.name,
+            createdAt: new Date().toISOString()
+          }, meta));
+          // Save immediately on existing posts so uploaded cloud files are never orphaned
+          if (!isNew) {
+            const idx = appState.posts.findIndex((p) => p.id === draft.id);
+            if (idx !== -1) appState.posts[idx].attachments = draft.attachments.slice();
+            S.saveState(appState);
+          }
+          showToast('File uploaded & attached to this post!');
+          renderAttachmentsSection();
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = 'Upload File';
+          st.style.color = 'var(--color-red-deep)';
+          st.textContent = err.message || 'Upload failed.';
+          showToast(err.message || 'Could not upload that file.', { warn: true, duration: 5000 });
+        }
+      });
+
+      // Copy link URL
+      mount.querySelectorAll('[data-att-copylink]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const att = draft.attachments.find((a) => a.id === btn.dataset.attCopylink);
+          if (!att || !att.url) return;
+          await S.copyText(att.url);
+          showToast('Attachment link copied!');
+        });
+      });
+
+      // Inline play / preview signed private file
+      mount.querySelectorAll('[data-att-preview]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const att = draft.attachments.find((a) => a.id === btn.dataset.attPreview);
+          if (!att || !att.storagePath) return;
+          const box = document.getElementById(`attPreview_${att.id}`);
+          if (!box) return;
+          if (!box.hidden && box.innerHTML) {
+            box.hidden = true;
+            box.innerHTML = '';
+            return;
+          }
+          btn.disabled = true;
+          const oldText = btn.textContent;
+          btn.textContent = 'Loading...';
+          try {
+            const signedUrl = await window.CloudSync.getSignedMediaUrl(att.storagePath);
+            box.hidden = false;
+            if (att.kind === 'audio') {
+              box.innerHTML = `<audio controls preload="metadata" src="${S.escapeHTML(signedUrl)}"></audio>`;
+            } else if (att.kind === 'video') {
+              box.innerHTML = `<video controls playsinline preload="metadata" src="${S.escapeHTML(signedUrl)}"></video>`;
+            } else if (att.kind === 'image') {
+              box.innerHTML = `<img src="${S.escapeHTML(signedUrl)}" alt="${S.escapeHTML(att.label || att.name)}" />`;
+            } else {
+              box.innerHTML = `<a href="${S.escapeHTML(signedUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-blue-soft btn-sm">Open File &nearr;</a>`;
+            }
+            btn.textContent = 'Hide';
+          } catch (err) {
+            showToast(err.message || 'Could not load cloud preview.', { warn: true, duration: 4000 });
+            btn.textContent = oldText;
+          } finally {
+            btn.disabled = false;
+          }
+        });
+      });
+
+      // Download signed private file
+      mount.querySelectorAll('[data-att-download]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const att = draft.attachments.find((a) => a.id === btn.dataset.attDownload);
+          if (!att || !att.storagePath) return;
+          try {
+            const signedUrl = await window.CloudSync.getSignedMediaUrl(att.storagePath);
+            window.open(signedUrl, '_blank', 'noopener,noreferrer');
+          } catch (err) {
+            showToast(err.message || 'Could not open download link.', { warn: true, duration: 4000 });
+          }
+        });
+      });
+
+      // Delete attachment (with confirmation popup!)
+      mount.querySelectorAll('[data-att-del]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const att = draft.attachments.find((a) => a.id === btn.dataset.attDel);
+          if (!att) return;
+          const label = att.label || att.name || 'this attachment';
+          const cloudNote = att.source === 'supabase' ? '\n\nThis will also delete the uploaded file from your Supabase Storage to free up space.' : '';
+          if (!window.confirm(`Remove "${label}"?${cloudNote}`)) return;
+
+          if (att.source === 'supabase' && att.storagePath && window.CloudSync) {
+            try {
+              await window.CloudSync.deleteMediaFile(att.storagePath);
+            } catch (err) {
+              showToast(`Removed from post (cloud cleanup note: ${err.message})`, { warn: true, duration: 4500 });
+            }
+          }
+          draft.attachments = draft.attachments.filter((a) => a.id !== att.id);
+          if (!isNew) {
+            const idx = appState.posts.findIndex((p) => p.id === draft.id);
+            if (idx !== -1) appState.posts[idx].attachments = draft.attachments.slice();
+            S.saveState(appState);
+          }
+          showToast('Attachment removed.');
+          renderAttachmentsSection();
+        });
+      });
+    }
+
+    renderAttachmentsSection();
+
     // Save
     document.getElementById('savePackBtn').addEventListener('click', () => {
       const updated = readForm();
@@ -1216,8 +1478,15 @@
     // Delete
     const delBtn = document.getElementById('deletePostBtn');
     if (delBtn) {
-      delBtn.addEventListener('click', () => {
-        if (!window.confirm(`Delete "${draft.title}"? This cannot be undone.`)) return;
+      delBtn.addEventListener('click', async () => {
+        const cloudFiles = (draft.attachments || []).filter((a) => a.source === 'supabase' && a.storagePath);
+        const extra = cloudFiles.length ? `\n\nThis will also attempt to delete ${cloudFiles.length} uploaded file${cloudFiles.length === 1 ? '' : 's'} from your Supabase Storage.` : '';
+        if (!window.confirm(`Delete "${draft.title}"? This cannot be undone.${extra}`)) return;
+        if (cloudFiles.length && window.CloudSync && window.CloudSync.isSignedIn()) {
+          for (const cf of cloudFiles) {
+            try { await window.CloudSync.deleteMediaFile(cf.storagePath); } catch (_e) {}
+          }
+        }
         appState.posts = appState.posts.filter((p) => p.id !== draft.id);
         appState.todayTasks.forEach((t) => {
           if (t.postId === draft.id) t.postId = null;
@@ -1229,7 +1498,7 @@
       });
     }
 
-    // Repurpose / Duplicate onto another platform
+    // Repurpose / Duplicate onto another platform (keeps link attachments safely)
     const repBtn = document.getElementById('repurposePostBtn');
     if (repBtn) {
       repBtn.addEventListener('click', () => {
@@ -1237,6 +1506,7 @@
         const platforms = appState.settings.platforms || ['TikTok', 'YouTube', 'Facebook', 'Pinterest'];
         const curIdx = platforms.indexOf(cur.platform);
         const nextPlatform = platforms[(curIdx + 1) % platforms.length] || cur.platform;
+        const linkAtts = (cur.attachments || []).filter((a) => a.source === 'link').map((a) => Object.assign({}, a, { id: S.uid('att') }));
         const clone = Object.assign({}, cur, {
           id: S.uid('post'),
           isSample: false,
@@ -1245,7 +1515,8 @@
           date: S.addDays(S.toISODate(new Date()), 2),
           status: 'Idea',
           notes: `Repurposed from ${cur.platform} post.${cur.notes ? ' ' + cur.notes : ''}`,
-          metrics: {}
+          metrics: {},
+          attachments: linkAtts
         });
         appState.posts.push(clone);
         S.saveState(appState);
@@ -1875,6 +2146,22 @@
           </div>
         </details>
 
+        <details class="tucked-away-box" style="margin-bottom:14px;">
+          <summary>
+            <span>File Uploads Setup (optional — 1 GB free for audio &amp; video uploads)</span>
+            <span aria-hidden="true">&#9662;</span>
+          </summary>
+          <div class="tucked-away-body" style="flex-direction:column;">
+            <p style="margin:0;font-size:0.86rem;font-weight:600;color:var(--color-brown-mid);">
+              Link attachments (Google Drive, iCloud, Dropbox, CapCut) work right away with zero setup. To also <strong>upload real audio, video, or image files</strong> straight onto posts, paste this snippet once in Supabase <strong>SQL Editor &rarr; New Query</strong> and click <strong>Run</strong>:
+            </p>
+            <div style="margin-top:8px;width:100%;">
+              <pre class="sync-sql-box" id="supabaseStorageSqlBox">${S.escapeHTML(CS.SUPABASE_STORAGE_SQL)}</pre>
+              <button type="button" class="btn btn-blue-soft btn-sm" id="copyStorageSqlBtn">Copy Storage SQL</button>
+            </div>
+          </div>
+        </details>
+
         <div class="form-grid" style="margin-bottom:12px;">
           <div class="field">
             <label for="syncUrlInput">Supabase Project URL</label>
@@ -1954,6 +2241,14 @@
       copySqlBtn.addEventListener('click', async () => {
         await S.copyText(CS.SUPABASE_SETUP_SQL);
         showToast('SQL copied! Paste it into Supabase SQL Editor and click Run.');
+      });
+    }
+
+    const copyStorageSqlBtn = document.getElementById('copyStorageSqlBtn');
+    if (copyStorageSqlBtn) {
+      copyStorageSqlBtn.addEventListener('click', async () => {
+        await S.copyText(CS.SUPABASE_STORAGE_SQL);
+        showToast('Storage SQL copied! Paste it into Supabase SQL Editor and click Run.');
       });
     }
 
