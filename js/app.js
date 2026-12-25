@@ -397,6 +397,9 @@
             <button type="button" class="btn btn-hero" id="doThisNextBtn">
               Do this next &rarr;
             </button>
+            <button type="button" class="btn btn-blue-soft" id="askBirdieTodayBtn">
+              &#10022; Ask Birdie
+            </button>
             <span class="next-up-hint">
               ${
                 unfinished
@@ -466,6 +469,10 @@
     document.getElementById('todayBirdStage').addEventListener('click', () => {
       ui.todayCustomMsg = B.Brain.getMessage(allDone ? 'today_all_done' : 'today_ready');
       renderTodayView(mount);
+    });
+
+    document.getElementById('askBirdieTodayBtn').addEventListener('click', () => {
+      openBirdieChatModal();
     });
 
     document.getElementById('doThisNextBtn').addEventListener('click', () => {
@@ -1054,6 +1061,25 @@
               <span style="font-size:0.78rem;font-weight:700;color:var(--color-brown-soft);">Tip: Changes save when you click ${isNew ? 'Add to Calendar' : 'Save Post'}</span>
             </div>
 
+            <!-- Birdie AI Draft Bar -->
+            <div class="birdie-draft-bar" id="birdieDraftBar">
+              <div class="birdie-draft-head">
+                <div>${B.getSVG('sassy')}</div>
+                <div>
+                  <div class="birdie-draft-title">Let Birdie draft your Posting Pack</div>
+                  <div class="birdie-draft-sub">${S.escapeHTML(B.Brain.isAIReady() ? 'AI ready — fills hook, script, on-screen text, caption, 5 hashtags, SEO, alt text & notes.' : 'Turn on Birdie AI in Settings → Birdie AI Helper to auto-fill these fields.')}</div>
+                </div>
+              </div>
+              <div class="birdie-draft-row">
+                <input type="text" id="birdieDirectionInput" class="input" placeholder="Optional vibe/angle (e.g. funny storytime, cozy morning, quick tip...)" />
+                <button type="button" class="btn btn-primary btn-sm" id="birdieDraftPackBtn">&#10022; Draft Pack</button>
+              </div>
+              <label style="display:flex;align-items:center;gap:7px;font-size:0.8rem;font-weight:700;color:var(--color-brown-mid);cursor:pointer;">
+                <input type="checkbox" id="birdieOnlyEmpty" checked />
+                Only fill empty fields (keeps anything you already wrote)
+              </label>
+            </div>
+
             ${PACK_FIELDS.map(
               (f) => `
               <div class="pack-field" id="wrap_${f.key}">
@@ -1062,6 +1088,7 @@
                   <div class="pack-field-tools">
                     ${f.isHashtags ? `<span class="counter-pill" id="count_hashtags">0 / 5 hashtags</span>` : ''}
                     ${f.isAlt ? `<span class="counter-pill" id="count_altText">0 / 300 chars</span>` : ''}
+                    ${f.key !== 'productLink' ? `<button type="button" class="btn btn-blue-soft btn-sm" data-birdie-field="${f.key}" data-birdie-label="${S.escapeHTML(f.label)}" title="Ask Birdie to draft or punch up ${S.escapeHTML(f.label)}">&#10022; Birdie</button>` : ''}
                     <button type="button" class="btn btn-soft btn-sm" data-copy-field="${f.key}">Copy</button>
                   </div>
                 </div>
@@ -1153,6 +1180,96 @@
     updateWarnings();
     document.getElementById('field_hashtags').addEventListener('input', updateWarnings);
     document.getElementById('field_altText').addEventListener('input', updateWarnings);
+
+    // Birdie AI: Draft entire Posting Pack
+    document.getElementById('birdieDraftPackBtn').addEventListener('click', async () => {
+      if (!B.Brain.isAIEnabled()) {
+        showToast('Turn on Birdie AI in Settings → Birdie AI Helper first!', { warn: true, duration: 4000 });
+        return;
+      }
+      const btn = document.getElementById('birdieDraftPackBtn');
+      const cur = readForm();
+      const direction = document.getElementById('birdieDirectionInput').value.trim();
+      const onlyEmpty = document.getElementById('birdieOnlyEmpty').checked;
+      btn.disabled = true;
+      btn.textContent = 'Drafting...';
+      try {
+        const res = await B.Brain.draftPack(
+          {
+            title: cur.title,
+            platform: cur.platform,
+            postType: getPostType(cur.postTypeId).label,
+            pillar: cur.pillar,
+            hook: cur.hook,
+            script: cur.script,
+            notes: cur.notes
+          },
+          appState.settings.brandName,
+          direction
+        );
+        const flds = (res && res.fields) || {};
+        let filled = 0;
+        ['hook', 'script', 'onScreenText', 'caption', 'hashtags', 'seoKeywords', 'altText', 'notes'].forEach((k) => {
+          const el = document.getElementById(`field_${k}`);
+          if (!el || !flds[k]) return;
+          if (onlyEmpty && el.value.trim()) return;
+          el.value = flds[k];
+          filled += 1;
+        });
+        updateWarnings();
+        showToast((res && res.birdieNote) || `Birdie filled ${filled} field${filled === 1 ? '' : 's'}!`, { duration: 4000 });
+      } catch (err) {
+        showToast(err.message || 'Birdie hit a snag—try again in a moment!', { warn: true, duration: 4500 });
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '&#10022; Draft Pack';
+      }
+    });
+
+    // Birdie AI: Draft or punch up a single field
+    modalRoot.querySelectorAll('[data-birdie-field]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (!B.Brain.isAIEnabled()) {
+          showToast('Turn on Birdie AI in Settings → Birdie AI Helper first!', { warn: true, duration: 4000 });
+          return;
+        }
+        const key = btn.dataset.birdieField;
+        const label = btn.dataset.birdieLabel;
+        const el = document.getElementById(`field_${key}`);
+        if (!el) return;
+        const cur = readForm();
+        const direction = document.getElementById('birdieDirectionInput').value.trim();
+        btn.disabled = true;
+        btn.textContent = '...';
+        try {
+          const res = await B.Brain.draftField(
+            key,
+            label,
+            el.value,
+            {
+              title: cur.title,
+              platform: cur.platform,
+              postType: getPostType(cur.postTypeId).label,
+              pillar: cur.pillar,
+              hook: cur.hook,
+              script: cur.script
+            },
+            appState.settings.brandName,
+            direction
+          );
+          if (res && typeof res.value === 'string' && res.value.trim()) {
+            el.value = res.value;
+            updateWarnings();
+            showToast(res.birdieNote || `Birdie updated ${label}!`);
+          }
+        } catch (err) {
+          showToast(err.message || 'Could not draft that field right now.', { warn: true, duration: 4500 });
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = '&#10022; Birdie';
+        }
+      });
+    });
 
     // Individual copy buttons
     modalRoot.querySelectorAll('[data-copy-field]').forEach((btn) => {
@@ -1941,6 +2058,9 @@
         <!-- Cloud Sync (Option 2: Free Supabase) -->
         ${buildCloudSyncCardHTML()}
 
+        <!-- Birdie AI Helper (Optional Free Gemini via Supabase Edge Function) -->
+        ${buildBirdieAICardHTML()}
+
         <!-- Backup & Sample Data -->
         <section class="card settings-card settings-card-full">
           <h2>Backup &amp; Sample Data</h2>
@@ -2105,6 +2225,167 @@
     }
 
     bindCloudSyncControls(mount);
+    bindBirdieAIControls(mount);
+  }
+
+  function openBirdieChatModal() {
+    const modalRoot = document.getElementById('modalRoot');
+    const history = [
+      {
+        role: 'birdie',
+        text: B.Brain.isAIReady()
+          ? `Hey gorgeous! What are we brainstorming today? Ask me for 3 hooks, a punchier caption, or a quick pep talk. ${B.Brain.catchphrase}`
+          : B.Brain.getMessage('today_ready') + '\n\n(Tip: Turn on Birdie AI in Settings → Birdie AI Helper so I can write real custom ideas, hooks, and full Posting Packs for you!)'
+      }
+    ];
+
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop" id="birdieChatBackdrop" role="dialog" aria-modal="true" aria-labelledby="birdieChatTitle">
+        <div class="modal-panel modal-panel-sm">
+          <div class="modal-header">
+            <h2 class="modal-title" id="birdieChatTitle">&#10022; Chat with Birdie</h2>
+            <button type="button" class="btn-icon" id="closeBirdieChatBtn" aria-label="Close Birdie chat">&times;</button>
+          </div>
+          <div class="modal-body">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <div style="width:52px;height:52px;flex-shrink:0;">${B.getSVG('sassy')}</div>
+              <div style="font-size:0.78rem;font-weight:800;color:var(--color-blue-deep);">${S.escapeHTML(B.Brain.getLabel())}</div>
+            </div>
+            <div class="birdie-chat-log" id="birdieChatLog"></div>
+            <form id="birdieChatForm" style="display:flex;gap:8px;flex-wrap:wrap;">
+              <input type="text" id="birdieChatInput" class="input" placeholder="Ask for 3 hooks, video ideas, or a pep talk..." style="flex:1;min-width:180px;" required />
+              <button type="submit" class="btn btn-primary btn-sm" id="birdieChatSendBtn">Send</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const logEl = document.getElementById('birdieChatLog');
+    const renderLog = () => {
+      logEl.innerHTML = history
+        .map((m) => `<div class="birdie-msg ${m.role === 'user' ? 'is-user' : 'is-birdie'}">${S.escapeHTML(m.text)}</div>`)
+        .join('');
+      logEl.scrollTop = logEl.scrollHeight;
+    };
+    renderLog();
+
+    const close = () => { modalRoot.innerHTML = ''; };
+    document.getElementById('closeBirdieChatBtn').addEventListener('click', close);
+    document.getElementById('birdieChatBackdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'birdieChatBackdrop') close();
+    });
+
+    document.getElementById('birdieChatForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const inp = document.getElementById('birdieChatInput');
+      const sendBtn = document.getElementById('birdieChatSendBtn');
+      const msg = inp.value.trim();
+      if (!msg) return;
+      inp.value = '';
+      history.push({ role: 'user', text: msg });
+      renderLog();
+
+      if (!B.Brain.isAIEnabled()) {
+        history.push({
+          role: 'birdie',
+          text: `${B.Brain.getMessage('today_ready')}\n\n(I'm still in prewritten mode right now! Head to Settings → Birdie AI Helper whenever you want to wake up my real AI brain.)`
+        });
+        renderLog();
+        return;
+      }
+
+      sendBtn.disabled = true;
+      sendBtn.textContent = '...';
+      try {
+        const res = await B.Brain.chat(msg, appState.settings.brandName, appState.settings.pillars);
+        history.push({ role: 'birdie', text: (res && res.reply) || B.Brain.getMessage('today_ready') });
+      } catch (err) {
+        history.push({ role: 'birdie', text: `Oops, hit a little snag: ${err.message}` });
+      } finally {
+        sendBtn.disabled = false;
+        sendBtn.textContent = 'Send';
+        renderLog();
+      }
+    });
+  }
+
+  function buildBirdieAICardHTML() {
+    const enabled = B.Brain.isAIEnabled();
+    const ready = B.Brain.isAIReady();
+    const statusLabel = ready ? 'Birdie AI Enabled' : enabled ? 'Enabled — sign in to Cloud Sync' : 'Prewritten Mode';
+    const statusCls = enabled && !ready ? 'is-error' : '';
+
+    return `
+      <section class="card settings-card settings-card-full" id="birdieAICard">
+        <div class="section-label-row" style="flex-wrap:wrap;margin-bottom:6px;">
+          <h2>Birdie AI Helper (Optional — Free Gemini Tier)</h2>
+          <span class="sync-status-pill ${statusCls}">${S.escapeHTML(statusLabel)}</span>
+        </div>
+        <p class="settings-help">
+          Let Birdie draft hooks, full teleprompter scripts, on-screen text, captions, 5 hashtags, SEO keywords, alt text, and filming notes—powered by a free <strong>Google Gemini API key</strong> kept strictly private inside your own Supabase account (never in the website code!).
+        </p>
+
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
+          <label style="display:flex;align-items:center;gap:8px;font-weight:800;cursor:pointer;">
+            <input type="checkbox" id="birdieAIToggle" ${enabled ? 'checked' : ''} />
+            Enable Birdie AI features (Draft Pack, field buttons &amp; Chat)
+          </label>
+          <button type="button" class="btn btn-blue-soft btn-sm" id="testBirdieAIBtn">Test Birdie AI</button>
+        </div>
+
+        <details class="tucked-away-box">
+          <summary>
+            <span>2-minute setup guide (no installs, runs in your browser)</span>
+            <span aria-hidden="true">&#9662;</span>
+          </summary>
+          <div class="tucked-away-body" style="flex-direction:column;">
+            <ol class="sync-guide-steps">
+              <li>Go to <strong>aistudio.google.com</strong>, sign in with Google, and click <strong>Get API key → Create API key</strong> (free tier needs no credit card).</li>
+              <li>In your <strong>Supabase</strong> dashboard, click <strong>Edge Functions</strong> (left sidebar) → <strong>Deploy a new function</strong> → <strong>Via Editor</strong>. Name it exactly <strong><code>birdie-ai</code></strong>.</li>
+              <li>Copy the code from <a href="https://github.com/alilbirdietoldme/creator-app-test/blob/main/supabase/functions/birdie-ai/index.ts" target="_blank" rel="noopener noreferrer"><code>supabase/functions/birdie-ai/index.ts</code></a>, paste it into the Supabase editor, and click <strong>Deploy function</strong>.</li>
+              <li>In Supabase, go to <strong>Edge Functions → Secrets</strong> and add a secret named <strong><code>GEMINI_API_KEY</code></strong> with the key you copied from Google AI Studio.</li>
+              <li>Flip the <strong>Enable Birdie AI</strong> checkbox above and click <strong>Test Birdie AI</strong>!</li>
+            </ol>
+            <p style="margin:10px 0 0;font-size:0.8rem;font-weight:700;color:var(--color-brown-soft);">
+              Privacy note: On Google's free API tier (outside EU/UK/Switzerland), prompts may be used to improve Google models—so avoid pasting confidential brand contracts or private personal info into Birdie prompts.
+            </p>
+          </div>
+        </details>
+      </section>
+    `;
+  }
+
+  function bindBirdieAIControls(mount) {
+    const toggle = document.getElementById('birdieAIToggle');
+    if (toggle) {
+      toggle.addEventListener('change', () => {
+        B.Brain.setAIEnabled(toggle.checked);
+        showToast(toggle.checked ? 'Birdie AI turned ON! Wings out. Let\'s fly.' : 'Birdie switched back to prewritten mode.');
+        renderSettingsView(mount);
+      });
+    }
+
+    const testBtn = document.getElementById('testBirdieAIBtn');
+    if (testBtn) {
+      testBtn.addEventListener('click', async () => {
+        testBtn.disabled = true;
+        testBtn.textContent = 'Testing...';
+        try {
+          const res = await B.Brain.chat(
+            'Say a tiny enthusiastic 1-sentence hello to confirm Birdie AI is connected!',
+            appState.settings.brandName,
+            appState.settings.pillars
+          );
+          showToast((res && res.reply) || 'Birdie AI responded!', { duration: 5000 });
+        } catch (err) {
+          showToast(err.message || 'Birdie AI is not connected yet.', { warn: true, duration: 5000 });
+        } finally {
+          testBtn.disabled = false;
+          testBtn.textContent = 'Test Birdie AI';
+        }
+      });
+    }
   }
 
   function buildCloudSyncCardHTML() {
