@@ -48,14 +48,25 @@ function limitHashtags(raw: string): string {
     .join(" ");
 }
 
-async function verifyUser(req: Request): Promise<{ ok: boolean; error?: string }> {
+// Additional required secret for single-owner lock:
+//   ALLOWED_USER_ID = your exact Supabase Auth User UUID (from Settings -> Cloud Sync)
+
+async function verifyUser(req: Request): Promise<{ ok: boolean; status?: number; error?: string }> {
   const authHeader = req.headers.get("Authorization") || "";
   if (!authHeader.toLowerCase().startsWith("bearer ")) {
-    return { ok: false, error: "Please sign in to Cloud Sync first." };
+    return { ok: false, status: 401, error: "Please sign in to Cloud Sync first." };
   }
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
+  const allowedUserId = (Deno.env.get("ALLOWED_USER_ID") || "").trim();
   const apiKey = req.headers.get("apikey") || Deno.env.get("SUPABASE_ANON_KEY") || "";
-  if (!supabaseUrl) return { ok: true }; // fallback if runtime omits env var
+
+  if (!supabaseUrl || !allowedUserId) {
+    return {
+      ok: false,
+      status: 500,
+      error: "Server lock not finished yet: add ALLOWED_USER_ID in Supabase Edge Functions -> Secrets.",
+    };
+  }
 
   const res = await fetch(`${supabaseUrl}/auth/v1/user`, {
     headers: {
@@ -64,7 +75,11 @@ async function verifyUser(req: Request): Promise<{ ok: boolean; error?: string }
     },
   });
   if (!res.ok) {
-    return { ok: false, error: "Your login session expired. Sign in again in Settings." };
+    return { ok: false, status: 401, error: "Your login session expired. Sign in again in Settings." };
+  }
+  const user = await res.json().catch(() => null);
+  if (!user || !user.id || String(user.id).trim() !== allowedUserId) {
+    return { ok: false, status: 403, error: "Access denied: this private function only allows the owner account." };
   }
   return { ok: true };
 }
@@ -126,7 +141,7 @@ Deno.serve(async (req: Request) => {
   try {
     const auth = await verifyUser(req);
     if (!auth.ok) {
-      return jsonResp({ error: auth.error || "Unauthorized" }, 401);
+      return jsonResp({ error: auth.error || "Unauthorized" }, auth.status || 401);
     }
 
     const payload = await req.json().catch(() => ({}));

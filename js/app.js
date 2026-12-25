@@ -574,13 +574,18 @@
     const activeFilterCount = Object.values(ui.filters).filter(Boolean).length;
     const filteredPosts = getFilteredPosts();
 
+    const canImportSheet = Boolean(window.CloudSync && window.CloudSync.isSignedIn() && window.SheetImport);
+
     mount.innerHTML = `
       <div class="page-header">
         <div>
           <h1 class="page-title">Content Calendar</h1>
           <p class="page-subtitle">Click any post to open its Posting Pack, or drag it onto a new date.</p>
         </div>
-        <button type="button" class="btn btn-primary" id="newPostBtn">+ New Post</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          ${canImportSheet ? `<button type="button" class="btn btn-blue-soft" id="calImportSheetBtn">Import from Sheet</button>` : ''}
+          <button type="button" class="btn btn-primary" id="newPostBtn">+ New Post</button>
+        </div>
       </div>
 
       <section class="calendar-toolbar" aria-label="Calendar controls and filters">
@@ -648,6 +653,10 @@
 
     // Bind toolbar controls
     document.getElementById('newPostBtn').addEventListener('click', () => openPostingPackModal(null));
+    const calImportBtn = document.getElementById('calImportSheetBtn');
+    if (calImportBtn) {
+      calImportBtn.addEventListener('click', () => handlePreviewSheetImport(calImportBtn));
+    }
     mount.querySelectorAll('[data-calview]').forEach((b) => {
       b.addEventListener('click', () => {
         ui.calView = b.dataset.calview;
@@ -920,6 +929,7 @@
                   <div class="list-post-title">
                     <span>${S.escapeHTML(p.title)}</span>
                     ${p.isSample ? '<span class="stamp-badge stamp-badge-inline">Sample</span>' : ''}
+                    ${p.missingFromSheet ? '<span class="pill-tag" style="background:#FDECEC;color:var(--color-red);border:1px solid var(--color-red);">Missing from Sheet</span>' : ''}
                   </div>
                   <div class="list-post-tags">
                     <span class="pill-tag pill-platform">${S.escapeHTML(p.platform)}</span>
@@ -1022,6 +1032,9 @@
               <div class="field">
                 <label for="packPlatform">Platform</label>
                 <select id="packPlatform" class="select">
+                  ${draft.platform && !appState.settings.platforms.includes(draft.platform)
+                    ? `<option value="${S.escapeHTML(draft.platform)}" selected>${S.escapeHTML(draft.platform)}</option>`
+                    : ''}
                   ${appState.settings.platforms
                     .map((pl) => `<option value="${S.escapeHTML(pl)}" ${draft.platform === pl ? 'selected' : ''}>${S.escapeHTML(pl)}</option>`)
                     .join('')}
@@ -1030,6 +1043,9 @@
               <div class="field">
                 <label for="packType">Post Type</label>
                 <select id="packType" class="select">
+                  ${draft.postTypeId && !appState.settings.postTypes.some((t) => t.id === draft.postTypeId)
+                    ? `<option value="${S.escapeHTML(draft.postTypeId)}" selected>${S.escapeHTML(draft.postTypeLabel || draft.postTypeId)}</option>`
+                    : ''}
                   ${appState.settings.postTypes
                     .map((t) => `<option value="${S.escapeHTML(t.id)}" ${draft.postTypeId === t.id ? 'selected' : ''}>${S.escapeHTML(t.label)}</option>`)
                     .join('')}
@@ -1038,6 +1054,9 @@
               <div class="field">
                 <label for="packStatus">Status</label>
                 <select id="packStatus" class="select">
+                  ${draft.status && !appState.settings.statuses.includes(draft.status)
+                    ? `<option value="${S.escapeHTML(draft.status)}" selected>${S.escapeHTML(draft.status)}</option>`
+                    : ''}
                   ${appState.settings.statuses
                     .map((st) => `<option value="${S.escapeHTML(st)}" ${draft.status === st ? 'selected' : ''}>${S.escapeHTML(st)}</option>`)
                     .join('')}
@@ -1046,6 +1065,9 @@
               <div class="field pack-meta-span3">
                 <label for="packPillar">Content Pillar</label>
                 <select id="packPillar" class="select">
+                  ${draft.pillar && !appState.settings.pillars.includes(draft.pillar)
+                    ? `<option value="${S.escapeHTML(draft.pillar)}" selected>${S.escapeHTML(draft.pillar)}</option>`
+                    : ''}
                   ${appState.settings.pillars
                     .map((pi) => `<option value="${S.escapeHTML(pi)}" ${draft.pillar === pi ? 'selected' : ''}>${S.escapeHTML(pi)}</option>`)
                     .join('')}
@@ -1130,7 +1152,7 @@
     };
 
     const readForm = () => {
-      const data = {
+      const data = Object.assign({}, draft, {
         id: draft.id,
         isSample: draft.isSample,
         title: document.getElementById('packTitle').value.trim() || 'Untitled Post',
@@ -1140,7 +1162,7 @@
         pillar: document.getElementById('packPillar').value,
         status: document.getElementById('packStatus').value,
         attachments: draft.attachments.slice()
-      };
+      });
       PACK_FIELDS.forEach((f) => {
         data[f.key] = document.getElementById(`field_${f.key}`).value;
       });
@@ -2058,6 +2080,9 @@
         <!-- Cloud Sync (Option 2: Free Supabase) -->
         ${buildCloudSyncCardHTML()}
 
+        <!-- Private Google Sheet Import (Step 2 — One-Way Read-Only Bridge) -->
+        ${buildSheetImportCardHTML()}
+
         <!-- Birdie AI Helper (Optional Free Gemini via Supabase Edge Function) -->
         ${buildBirdieAICardHTML()}
 
@@ -2225,6 +2250,7 @@
     }
 
     bindCloudSyncControls(mount);
+    bindSheetImportControls(mount);
     bindBirdieAIControls(mount);
   }
 
@@ -2786,6 +2812,250 @@
       return false;
     }
     return true;
+  }
+
+  /* ---------- Private Google Sheet Import (Step 2 — Option B) ---------- */
+  function buildSheetImportCardHTML() {
+    if (!window.CloudSync || !window.SheetImport) return '';
+    const CS = window.CloudSync;
+    const cfg = CS.loadConfig();
+    const signedIn = CS.isSignedIn(cfg);
+    const userId = signedIn && cfg.session && cfg.session.user ? String(cfg.session.user.id || '') : '';
+    const linkedCount = (appState.posts || []).filter((p) => p && p.sheetId).length;
+    const missingCount = (appState.posts || []).filter((p) => p && p.missingFromSheet).length;
+
+    return `
+      <section class="card settings-card settings-card-full" id="sheetImportCard">
+        <div class="section-label-row" style="flex-wrap:wrap;margin-bottom:6px;">
+          <h2>Private Google Sheet Import (One-Way)</h2>
+          <span class="sync-status-pill">${signedIn ? 'Ready when function deployed' : 'Sign in to Cloud Sync first'}</span>
+        </div>
+        <p class="settings-help">
+          Pulls posts one-way from your private Content Calendar Sheet through a locked Supabase Edge Function.
+          Always shows a <strong>preview</strong> first, never touches your Results or Attachments, and flags rows missing from the Sheet instead of deleting them.
+        </p>
+
+        ${
+          signedIn && userId
+            ? `
+              <div class="pack-field" style="margin-bottom:12px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                  <div>
+                    <div style="font-size:0.78rem;font-weight:800;color:var(--color-brown-mid);">Your Supabase Owner User ID (for <code>ALLOWED_USER_ID</code> secret)</div>
+                    <code style="font-size:0.82rem;word-break:break-all;">${S.escapeHTML(userId)}</code>
+                  </div>
+                  <button type="button" class="btn btn-soft btn-sm" id="copyOwnerUserIdBtn">Copy User ID</button>
+                </div>
+              </div>
+            `
+            : ''
+        }
+
+        <details class="tucked-away-box" style="margin-bottom:14px;">
+          <summary>
+            <span>One-time private setup checklist (keeps your Sheet 100% private)</span>
+            <span aria-hidden="true">&#9662;</span>
+          </summary>
+          <div class="tucked-away-body" style="flex-direction:column;">
+            <ol class="sync-guide-steps">
+              <li><strong>Lock sign-ups in Supabase:</strong> Open <em>Authentication &rarr; Sign In / Providers &rarr; Email</em> and turn <strong>OFF</strong> &ldquo;Allow new users to sign up&rdquo; so only your account exists.</li>
+              <li><strong>Create a read-only Google Service Account:</strong> In Google Cloud, create a service account with a JSON key, enable the Google Sheets API, and share <strong>ONLY</strong> your Content Calendar Sheet with that service account email as <strong>Viewer</strong>.</li>
+              <li><strong>Add 3 Supabase Edge Function Secrets</strong> (<em>Edge Functions &rarr; Secrets</em>, never in GitHub):
+                <code>ALLOWED_USER_ID</code> (copy yours above),
+                <code>GOOGLE_SHEET_ID</code> (the ID from your Sheet URL), and
+                <code>GOOGLE_SERVICE_ACCOUNT_JSON</code> (the downloaded JSON key contents).
+              </li>
+              <li><strong>Deploy <code>sheet-import</code></strong> (from <code>supabase/functions/sheet-import/index.ts</code>) and re-deploy <code>birdie-ai</code> if you use it so both enforce <code>ALLOWED_USER_ID</code>.</li>
+            </ol>
+          </div>
+        </details>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <div style="font-size:0.82rem;font-weight:700;color:var(--color-brown-mid);">
+            ${linkedCount} post${linkedCount === 1 ? '' : 's'} linked to Sheet${missingCount ? ` &bull; <span style="color:var(--color-red);">${missingCount} flagged missing</span>` : ''}
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="settingsImportSheetBtn" ${signedIn ? '' : 'disabled'}>
+            Preview Import from Google Sheet
+          </button>
+        </div>
+      </section>
+    `;
+  }
+
+  function bindSheetImportControls() {
+    const copyUidBtn = document.getElementById('copyOwnerUserIdBtn');
+    if (copyUidBtn && window.CloudSync) {
+      copyUidBtn.addEventListener('click', async () => {
+        const cfg = window.CloudSync.loadConfig();
+        const uid = cfg && cfg.session && cfg.session.user ? String(cfg.session.user.id || '') : '';
+        if (!uid) return;
+        await S.copyText(uid);
+        showToast('Owner User ID copied! Paste it into Supabase Secret ALLOWED_USER_ID.');
+      });
+    }
+
+    const importBtn = document.getElementById('settingsImportSheetBtn');
+    if (importBtn) {
+      importBtn.addEventListener('click', () => handlePreviewSheetImport(importBtn));
+    }
+  }
+
+  async function handlePreviewSheetImport(triggerBtn) {
+    if (!window.CloudSync || !window.SheetImport) return;
+    if (!window.CloudSync.isSignedIn()) {
+      showToast('Sign in to Cloud Sync in Settings first.', { warn: true });
+      return;
+    }
+
+    const prevText = triggerBtn ? triggerBtn.textContent : '';
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = 'Reading Sheet...';
+    }
+
+    try {
+      const payload = await window.CloudSync.invokeSheetImport();
+      const plan = window.SheetImport.planImport(appState, payload);
+      openSheetImportPreviewModal(plan);
+    } catch (err) {
+      showToast(err.message || 'Could not read your Google Sheet.', { warn: true, duration: 6500 });
+    } finally {
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.textContent = prevText || 'Preview Import from Google Sheet';
+      }
+    }
+  }
+
+  function openSheetImportPreviewModal(plan) {
+    const modalRoot = document.getElementById('modalRoot');
+    const newCount = plan.newItems.length;
+    const changedCount = plan.changedItems.length;
+    const unchangedCount = plan.unchangedItems.length;
+    const skippedCount = plan.skippedItems.length;
+    const missingCount = plan.missingFromSheet.length;
+    const newlyFlaggedCount = plan.missingFromSheet.filter((m) => !m.alreadyFlagged).length;
+    const hasWork = newCount + changedCount + newlyFlaggedCount > 0;
+
+    const renderList = (items, emptyText, formatter) => {
+      if (!items.length) return `<div style="font-size:0.82rem;color:var(--color-brown-soft);">${S.escapeHTML(emptyText)}</div>`;
+      return `<ul style="margin:6px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:4px;font-size:0.83rem;">${items.map(formatter).join('')}</ul>`;
+    };
+
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop" id="sheetImportBackdrop" role="dialog" aria-modal="true" aria-labelledby="sheetImportTitle">
+        <div class="modal-panel">
+          <div class="modal-header">
+            <h2 class="modal-title" id="sheetImportTitle">Preview: Google Sheet Import</h2>
+            <button type="button" class="btn-icon" id="closeSheetImportBtn" aria-label="Cancel import">&times;</button>
+          </div>
+          <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+            <p style="margin:0;font-size:0.88rem;font-weight:700;color:var(--color-brown-dark);">
+              Nothing has changed yet. One-way <strong>Sheet &rarr; App</strong> updates planning fields only.
+              Your app-only fields (<strong>Results</strong>, <strong>Attachments</strong>, and local <strong>Product Links</strong>) stay untouched.
+            </p>
+
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;">
+              <div class="pack-field" style="text-align:center;">
+                <div style="font-size:1.3rem;font-weight:900;color:var(--color-blue-deep);">${newCount}</div>
+                <div style="font-size:0.78rem;font-weight:800;">New</div>
+              </div>
+              <div class="pack-field" style="text-align:center;">
+                <div style="font-size:1.3rem;font-weight:900;color:var(--color-brown-dark);">${changedCount}</div>
+                <div style="font-size:0.78rem;font-weight:800;">Changed</div>
+              </div>
+              <div class="pack-field" style="text-align:center;">
+                <div style="font-size:1.3rem;font-weight:900;color:var(--color-brown-soft);">${unchangedCount} / ${skippedCount}</div>
+                <div style="font-size:0.78rem;font-weight:800;">Same / Skipped</div>
+              </div>
+              <div class="pack-field" style="text-align:center;${missingCount ? 'border-color:var(--color-red);background:#FDECEC;' : ''}">
+                <div style="font-size:1.3rem;font-weight:900;color:${missingCount ? 'var(--color-red)' : 'var(--color-brown-soft)'};">${missingCount}</div>
+                <div style="font-size:0.78rem;font-weight:800;">Missing (Kept)</div>
+              </div>
+            </div>
+
+            ${
+              newCount
+                ? `
+                  <details class="tucked-away-box" open>
+                    <summary><span>New posts to add (${newCount})</span><span aria-hidden="true">&#9662;</span></summary>
+                    <div class="tucked-away-body" style="flex-direction:column;">
+                      ${renderList(plan.newItems, 'None', (item) => `<li><strong>${S.escapeHTML(item.id)}</strong> — ${S.escapeHTML(item.title)} ${item.date ? `(${S.escapeHTML(item.date)})` : ''} <em>[${S.escapeHTML(item.status)}]</em></li>`)}
+                    </div>
+                  </details>
+                `
+                : ''
+            }
+
+            ${
+              changedCount
+                ? `
+                  <details class="tucked-away-box" open>
+                    <summary><span>Existing posts to update (${changedCount})</span><span aria-hidden="true">&#9662;</span></summary>
+                    <div class="tucked-away-body" style="flex-direction:column;">
+                      ${renderList(plan.changedItems, 'None', (item) => `<li><strong>${S.escapeHTML(item.id)}</strong> — ${S.escapeHTML(item.title)}<br/><span style="color:var(--color-brown-mid);">Updated fields: ${S.escapeHTML(item.changedFields.join(', '))}</span></li>`)}
+                    </div>
+                  </details>
+                `
+                : ''
+            }
+
+            ${
+              missingCount
+                ? `
+                  <details class="tucked-away-box" open>
+                    <summary><span style="color:var(--color-red);">Flagged: Missing from Sheet — kept safe, NOT deleted (${missingCount})</span><span aria-hidden="true">&#9662;</span></summary>
+                    <div class="tucked-away-body" style="flex-direction:column;">
+                      ${renderList(plan.missingFromSheet, 'None', (item) => `<li><strong>${S.escapeHTML(item.sheetId)}</strong> — ${S.escapeHTML(item.title)} ${item.date ? `(${S.escapeHTML(item.date)})` : ''}</li>`)}
+                    </div>
+                  </details>
+                `
+                : ''
+            }
+
+            ${
+              skippedCount
+                ? `
+                  <details class="tucked-away-box">
+                    <summary><span>Skipped rows (${skippedCount})</span><span aria-hidden="true">&#9662;</span></summary>
+                    <div class="tucked-away-body" style="flex-direction:column;">
+                      ${renderList(plan.skippedItems, 'None', (item) => `<li>Row ${item.rowNumber}: ${S.escapeHTML(item.reason)} ${item.title ? `(${S.escapeHTML(item.title)})` : ''}</li>`)}
+                    </div>
+                  </details>
+                `
+                : ''
+            }
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-soft" id="cancelSheetImportBtn">Cancel</button>
+            <button type="button" class="btn btn-primary" id="applySheetImportBtn" ${hasWork ? '' : 'disabled'}>
+              ${hasWork ? `Apply Import (${newCount} new, ${changedCount} updated)` : 'Already Up to Date'}
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const close = () => { modalRoot.innerHTML = ''; };
+    document.getElementById('closeSheetImportBtn').addEventListener('click', close);
+    document.getElementById('cancelSheetImportBtn').addEventListener('click', close);
+    document.getElementById('sheetImportBackdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'sheetImportBackdrop') close();
+    });
+    document.getElementById('applySheetImportBtn').addEventListener('click', () => {
+      const res = window.SheetImport.applyImportPlan(appState, plan);
+      if (!res.ok) {
+        showToast(res.error || 'Import was cancelled so your local data stays safe.', { warn: true, duration: 7000 });
+        return;
+      }
+      close();
+      const parts = [];
+      if (res.added) parts.push(`${res.added} added`);
+      if (res.updated) parts.push(`${res.updated} updated`);
+      if (res.flaggedMissing) parts.push(`${res.flaggedMissing} flagged missing`);
+      showToast(`Sheet import applied (${parts.join(', ') || 'up to date'})!`);
+      renderAll();
+    });
   }
 
   function handleClearSamples() {

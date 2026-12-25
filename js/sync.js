@@ -770,6 +770,32 @@ create policy "Own creator media delete" on storage.objects
     return data;
   }
 
+  async function invokeSheetImport() {
+    if (!navigator.onLine) {
+      throw new Error('You appear to be offline. Reconnect to import from your Google Sheet.');
+    }
+    const cfg = await ensureFreshSession();
+    if (!cfg) {
+      throw new Error('Sign in to Cloud Sync in Settings first so your Sheet import stays private to your account.');
+    }
+
+    const url = `${cfg.url}/functions/v1/sheet-import`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: baseHeaders(cfg, cfg.session.access_token),
+      body: JSON.stringify({})
+    });
+
+    const data = await parseJsonSafe(res);
+    if (res.status === 404) {
+      throw new Error('The sheet-import function is not deployed in Supabase yet. Open Settings -> Private Google Sheet Import to finish setup.');
+    }
+    if (!res.ok || (data && data.error)) {
+      throw new Error((data && (data.error || data.message)) || `Sheet import error (${res.status}).`);
+    }
+    return data;
+  }
+
   window.CloudSync = {
     STORAGE_BUCKET,
     SUPABASE_SETUP_SQL,
@@ -792,6 +818,7 @@ create policy "Own creator media delete" on storage.objects
     getSignedMediaUrl,
     deleteMediaFile,
     invokeBirdieAI,
+    invokeSheetImport,
     buildSetupCode,
     applySetupCode,
     initAutoSync
