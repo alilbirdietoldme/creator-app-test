@@ -37,6 +37,11 @@ create policy "Own sync row delete" on public.creator_sync
   for delete using (auth.uid() = user_id);`;
 
   let pushTimer = null;
+  let syncInFlight = null;
+  let queuedSync = null;
+  let boundAppState = null;
+  let boundOnApplyRemote = null;
+  let listenersBound = false;
   let status = {
     state: 'local', // 'local' | 'ready' | 'syncing' | 'synced' | 'offline' | 'error'
     label: 'Saved in browser',
@@ -222,7 +227,7 @@ create policy "Own sync row delete" on public.creator_sync
     updateStatus('local', 'Saved in browser');
   }
 
-  async function pushState(appState) {
+  async function uploadRawState(appState) {
     if (!navigator.onLine) {
       updateStatus('offline', 'Offline — saved locally');
       return { ok: false, offline: true };
@@ -295,15 +300,230 @@ create policy "Own sync row delete" on public.creator_sync
   }
 
   /**
+   * Safe two-way sync:
+   * 1) Always pulls the latest cloud snapshot first.
+   * 2) Saves an automatic local pre-sync backup before changing real local data
+   *    (or on first sign-in on a device).
+   * 3) Merges item-by-item via Storage.mergeStates so stale devices never wipe
+   *    newer edits on another device.
+   * 4) Applies merged changes locally (if any) and pushes merged state up only
+   *    when the cloud needs updating (or forcePush is requested).
+   */
+  async function runSyncOnce(appState, onApplyRemote, opts) {
+    const options = opts || {};
+    const applyFn = typeof onApplyRemote === 'function' ? onApplyRemote : boundOnApplyRemote;
+    const S = window.Storage;
+
+    if (!navigator.onLine) {
+      updateStatus('offline', 'Offline — saved locally');
+      return { ok: false, offline: true };
+    }
+    const cfg = await ensureFreshSession();
+    if (!cfg) return { ok: false, skipped: true };
+
+    const pullRes = await pullState();
+    if (!pullRes.ok) {
+      return pullRes;
+    }
+
+    if (pullRes.empty) {
+      const pushRes = await uploadRawState(appState);
+      return Object.assign({
+        emptyRemote: true,
+        localChanged: false,
+        remoteChanged: Boolean(pushRes.ok),
+        backupSaved: false
+      }, pushRes);
+    }
+
+    if (!S || typeof S.mergeStates !== 'function') {
+      // Fallback if Storage.mergeStates is unavailable.
+      if (applyFn) applyFn(pullRes.data);
+      return { ok: true, localChanged: true, remoteChanged: false, backupSaved: false };
+    }
+
+    const remoteNormalized = S.normalizeState(pullRes.data);
+    if (pullRes.updatedAt && (!remoteNormalized.meta.lastSavedAt || Date.parse(pullRes.updatedAt) > Date.parse(remoteNormalized.meta.lastSavedAt))) {
+      remoteNormalized.meta.lastSavedAt = pullRes.updatedAt;
+    }
+
+    const mergedResult = S.mergeStates(appState, remoteNormalized);
+    let backupSaved = false;
+    let firstSignInBackupSaved = false;
+
+    const needsFirstSignInBackup = Boolean(
+      options.isFirstSignIn && (S.hasRealData(appState) || appState.posts.length > 0)
+    );
+    const needsMergeBackup = Boolean(
+      mergedResult.localChanged && S.hasRealData(appState)
+    );
+
+    if (needsFirstSignInBackup && typeof S.saveFirstSignInBackup === 'function') {
+      const hadFirst = typeof S.getFirstSignInBackup === 'function' && Boolean(S.getFirstSignInBackup());
+      const firstRes = S.saveFirstSignInBackup(
+        appState,
+        'Automatic safety backup before first sign-in & cloud merge'
+      );
+      if (!firstRes || !firstRes.ok) {
+        const errMsg = (firstRes && firstRes.error) || 'Could not save your first sign-in safety backup. Sync paused so your local data stays untouched.';
+        updateStatus('error', 'Sync paused — storage full', errMsg);
+        return {
+          ok: false,
+          snapshotFailed: true,
+          quotaExceeded: Boolean(firstRes && firstRes.quotaExceeded),
+          error: errMsg,
+          localChanged: false,
+          remoteChanged: false,
+          backupSaved: false
+        };
+      }
+      firstSignInBackupSaved = !hadFirst;
+      backupSaved = true;
+
+      // If a first sign-in snapshot already existed from an earlier sign-in and this
+      // sign-in is about to merge cloud changes, also capture the rolling pre-merge slot.
+      if (hadFirst && needsMergeBackup && typeof S.savePreSyncBackup === 'function') {
+        const rollRes = S.savePreSyncBackup(appState, 'Automatic safety backup before signing in & merging cloud changes');
+        if (!rollRes || !rollRes.ok) {
+          const errMsg = (rollRes && rollRes.error) || 'Could not save your pre-merge safety backup. Sync paused so your local data stays untouched.';
+          updateStatus('error', 'Sync paused — storage full', errMsg);
+          return {
+            ok: false,
+            snapshotFailed: true,
+            quotaExceeded: Boolean(rollRes && rollRes.quotaExceeded),
+            error: errMsg,
+            localChanged: false,
+            remoteChanged: false,
+            backupSaved: false
+          };
+        }
+      }
+    } else if (needsMergeBackup && typeof S.savePreSyncBackup === 'function') {
+      const snapRes = S.savePreSyncBackup(appState, 'Automatic safety backup before merging cloud changes');
+      if (!snapRes || !snapRes.ok) {
+        const errMsg = (snapRes && snapRes.error) || 'Could not save a safety backup before merging. Sync paused so your local data stays untouched.';
+        updateStatus('error', 'Sync paused — storage full', errMsg);
+        return {
+          ok: false,
+          snapshotFailed: true,
+          quotaExceeded: Boolean(snapRes && snapRes.quotaExceeded),
+          error: errMsg,
+          localChanged: false,
+          remoteChanged: false,
+          backupSaved: false
+        };
+      }
+      backupSaved = true;
+    }
+
+    if (mergedResult.localChanged) {
+      let appliedOk = true;
+      if (applyFn) {
+        const ret = applyFn(mergedResult.state, mergedResult);
+        if (ret === false) appliedOk = false;
+      } else {
+        const prevBackup = JSON.parse(JSON.stringify(appState));
+        Object.keys(appState).forEach((k) => delete appState[k]);
+        Object.assign(appState, mergedResult.state);
+        const savedOk = S.saveState(appState, { skipSync: true, preserveTimestamp: true, fromSync: true });
+        if (!savedOk) {
+          Object.keys(appState).forEach((k) => delete appState[k]);
+          Object.assign(appState, prevBackup);
+          appliedOk = false;
+        }
+      }
+      if (!appliedOk) {
+        const lastErr = typeof S.getLastStorageError === 'function' ? S.getLastStorageError() : null;
+        const errMsg = (lastErr && lastErr.message) || 'Browser storage is full — merged changes could not be saved locally.';
+        updateStatus('error', 'Sync paused — storage full', errMsg);
+        return {
+          ok: false,
+          storageFailed: true,
+          quotaExceeded: Boolean(lastErr && lastErr.quotaExceeded),
+          error: errMsg,
+          localChanged: false,
+          remoteChanged: false,
+          backupSaved
+        };
+      }
+    }
+
+    if (mergedResult.remoteChanged || options.forcePush) {
+      const pushRes = await uploadRawState(mergedResult.state);
+      if (!pushRes.ok) {
+        return Object.assign({
+          localChanged: mergedResult.localChanged,
+          remoteChanged: false,
+          backupSaved,
+          firstSignInBackupSaved,
+          summary: mergedResult.summary
+        }, pushRes);
+      }
+      return {
+        ok: true,
+        syncedAt: pushRes.syncedAt,
+        localChanged: mergedResult.localChanged,
+        remoteChanged: true,
+        backupSaved,
+        firstSignInBackupSaved,
+        summary: mergedResult.summary
+      };
+    }
+
+    updateStatus('synced', 'Cloud synced');
+    return {
+      ok: true,
+      syncedAt: pullRes.updatedAt || new Date().toISOString(),
+      localChanged: mergedResult.localChanged,
+      remoteChanged: false,
+      backupSaved,
+      firstSignInBackupSaved,
+      summary: mergedResult.summary
+    };
+  }
+
+  async function syncNow(appState, onApplyRemote, opts) {
+    if (appState && !boundAppState) boundAppState = appState;
+    if (typeof onApplyRemote === 'function' && !boundOnApplyRemote) boundOnApplyRemote = onApplyRemote;
+
+    if (syncInFlight) {
+      queuedSync = {
+        appState: appState || boundAppState,
+        onApplyRemote: onApplyRemote || boundOnApplyRemote,
+        opts: Object.assign({}, (queuedSync && queuedSync.opts) || {}, opts || {})
+      };
+      return syncInFlight;
+    }
+
+    const targetState = appState || boundAppState;
+    const targetApply = onApplyRemote || boundOnApplyRemote;
+    syncInFlight = runSyncOnce(targetState, targetApply, opts).finally(() => {
+      syncInFlight = null;
+      if (queuedSync) {
+        const next = queuedSync;
+        queuedSync = null;
+        syncNow(next.appState, next.onApplyRemote, next.opts);
+      }
+    });
+    return syncInFlight;
+  }
+
+  async function pushState(appState, opts) {
+    return syncNow(appState, boundOnApplyRemote, Object.assign({ forcePush: false }, opts || {}));
+  }
+
+  /**
    * Called automatically on every local save (debounced so rapid typing
-   * doesn't spam the free cloud tier).
+   * doesn't spam the free cloud tier). Uses safe pull-merge-push so an older
+   * device never overwrites newer cloud work.
    */
   function schedulePush(appState) {
+    if (appState) boundAppState = appState;
     if (!isSignedIn()) return;
     if (pushTimer) window.clearTimeout(pushTimer);
     pushTimer = window.setTimeout(() => {
       pushTimer = null;
-      pushState(appState);
+      syncNow(appState || boundAppState, boundOnApplyRemote, { reason: 'auto-save' });
     }, 1200);
   }
 
@@ -350,10 +570,25 @@ create policy "Own sync row delete" on public.creator_sync
   }
 
   /**
-   * Initializes status label & pulls newer cloud snapshot when opening or
-   * returning to the tab (if signed in).
+   * Initializes status label, binds online/offline safe merge handlers, and
+   * performs a safe merge sync when opening the app (if signed in).
    */
   async function initAutoSync(appState, onApplyRemote) {
+    boundAppState = appState;
+    boundOnApplyRemote = onApplyRemote;
+
+    if (!listenersBound) {
+      listenersBound = true;
+      window.addEventListener('online', () => {
+        if (isSignedIn() && boundAppState) {
+          syncNow(boundAppState, boundOnApplyRemote, { reason: 'reconnect' });
+        }
+      });
+      window.addEventListener('offline', () => {
+        if (isSignedIn()) updateStatus('offline', 'Offline — saved locally');
+      });
+    }
+
     const autoConfigured = checkUrlHashForSetup();
     const cfg = loadConfig();
     if (!isConfigured(cfg)) {
@@ -365,27 +600,8 @@ create policy "Own sync row delete" on public.creator_sync
       return { autoConfigured };
     }
 
-    const res = await pullState();
-    if (res.ok && res.empty) {
-      await pushState(appState);
-    } else if (res.ok && res.data) {
-      const remoteMs = Date.parse(res.updatedAt || (res.data.meta && res.data.meta.lastSavedAt) || 0) || 0;
-      const localMs = Date.parse((appState.meta && appState.meta.lastSavedAt) || 0) || 0;
-      if (remoteMs > localMs + 1000) {
-        onApplyRemote(window.Storage.normalizeState(res.data));
-      } else if (localMs > remoteMs + 1000) {
-        await pushState(appState);
-      }
-    }
-
-    window.addEventListener('online', () => {
-      if (isSignedIn()) pushState(appState);
-    });
-    window.addEventListener('offline', () => {
-      if (isSignedIn()) updateStatus('offline', 'Offline — saved locally');
-    });
-
-    return { autoConfigured };
+    const syncRes = await syncNow(appState, onApplyRemote, { reason: 'init' });
+    return { autoConfigured, syncRes };
   }
 
   const STORAGE_BUCKET = 'creator-media';
@@ -570,6 +786,7 @@ create policy "Own creator media delete" on storage.objects
     disconnect,
     pushState,
     pullState,
+    syncNow,
     schedulePush,
     uploadMediaFile,
     getSignedMediaUrl,
