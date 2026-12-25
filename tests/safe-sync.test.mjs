@@ -499,7 +499,45 @@ async function runTests() {
     console.log('PASS 10: Restored samples carry updatedAt and survive cloud sync');
   }
 
-  console.log('\nALL 10 SAFE SYNC TESTS PASSED!');
+  // TEST 11: Restoring a backup containing a previously deleted post survives the next cloud sync
+  {
+    const cloud = { row: null, writes: 0 };
+    const laptop = createDevice('laptop', cloud);
+    laptop.configureSignedIn();
+
+    const laptopState = laptop.S.loadState();
+    laptopState.posts.push({ id: 'p_restore', title: 'Important Post' });
+    laptop.S.saveState(laptopState, { skipSync: true });
+    await laptop.CS.syncNow(laptopState);
+
+    // Take a backup copy of the state while p_restore still exists
+    const backupText = JSON.stringify({ data: structuredClone(laptopState) });
+
+    // Delete p_restore and sync (cloud now holds a newer delete tombstone)
+    await tick();
+    laptopState.posts = laptopState.posts.filter((p) => p.id !== 'p_restore');
+    laptop.S.saveState(laptopState, { skipSync: true });
+    await laptop.CS.syncNow(laptopState);
+    assert.equal(laptopState.posts.length, 0);
+    assert.ok(cloud.row.data.meta.deletedItems.posts.p_restore, 'Cloud should hold delete tombstone');
+
+    // Restore the older backup (just like openImportConfirmModal does) and sync again
+    await tick();
+    const imported = laptop.S.parseBackupFileText(backupText);
+    Object.keys(laptopState).forEach((k) => delete laptopState[k]);
+    Object.assign(laptopState, imported);
+    laptop.S.saveState(laptopState, { skipSync: true });
+
+    const syncRes = await laptop.CS.syncNow(laptopState);
+    assert.equal(syncRes.ok, true);
+    assert.equal(laptopState.posts.length, 1, 'Restored post must survive sync despite cloud tombstone');
+    assert.equal(laptopState.posts[0].id, 'p_restore');
+    assert.equal(laptopState.posts[0].title, 'Important Post');
+    assert.equal(cloud.row.data.posts.length, 1, 'Restored post must also sync back to cloud');
+    console.log('PASS 11: Restored backup post overrides cloud delete tombstone and survives sync');
+  }
+
+  console.log('\nALL 11 SAFE SYNC TESTS PASSED!');
 }
 
 runTests().catch((err) => {

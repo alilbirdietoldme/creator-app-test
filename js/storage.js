@@ -312,7 +312,7 @@
         const oldItem = prevMap[item.id];
         if (!oldItem) {
           if (!item.isSample) {
-            item.updatedAt = item.updatedAt || nowIso;
+            item.updatedAt = nowIso;
           }
           if (deletedItems[col] && deletedItems[col][item.id]) {
             delete deletedItems[col][item.id];
