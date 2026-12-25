@@ -1,0 +1,2242 @@
+/* ==========================================================================
+   My Creator Brand — Command Center (Phase 1 Core)
+   Pure vanilla JS with zero build tools so it runs locally on Windows.
+   ========================================================================== */
+
+(function (window, document) {
+  'use strict';
+
+  const S = window.Storage;
+  const B = window.Birdie;
+
+  const appState = S.loadState();
+  window.SampleData.seedPhase1IfNeeded(appState);
+  window.SampleData.seedPhase2IfNeeded(appState);
+
+  // Ephemeral UI state (not saved)
+  const ui = {
+    view: 'today',
+    calView: 'month', // 'month' | 'week' | 'list'
+    calAnchorDate: S.toISODate(new Date()),
+    filters: {
+      platform: '',
+      postTypeId: '',
+      pillar: '',
+      status: ''
+    },
+    dragPostId: null,
+    activePostId: null,
+    todayBirdieMsg: B.Brain.getMessage('today_ready')
+  };
+
+  // Expose a light hook for Phase 2/3 modules
+  window.CreatorApp = {
+    state: appState,
+    ui,
+    refresh: () => renderAll(),
+    switchView: (v) => switchView(v),
+    toast: (msg, opts) => showToast(msg, opts),
+    openQuickCapture: () => openQuickCaptureModal(),
+    openPostingPack: (postId, defaultDate, defaultPillar) => openPostingPackModal(postId, defaultDate, defaultPillar),
+    getPostType: (id) => getPostType(id),
+    save: () => S.saveState(appState)
+  };
+
+  /* ---------- Color Helpers (for live editable theme) ---------- */
+  function hexToRgb(hex) {
+    const clean = String(hex || '').replace('#', '').trim();
+    if (clean.length !== 6) return { r: 116, g: 191, b: 224 };
+    const n = parseInt(clean, 16);
+    return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+  }
+
+  function mixHex(hexA, hexB, weightA) {
+    const a = hexToRgb(hexA);
+    const b = hexToRgb(hexB);
+    const w = Math.max(0, Math.min(1, weightA));
+    const r = Math.round(a.r * w + b.r * (1 - w));
+    const g = Math.round(a.g * w + b.g * (1 - w));
+    const bl = Math.round(a.b * w + b.b * (1 - w));
+    return `rgb(${r}, ${g}, ${bl})`;
+  }
+
+  function applyTheme() {
+    const c = Object.assign({}, S.DEFAULT_COLORS, appState.settings.colors || {});
+    const root = document.documentElement.style;
+    root.setProperty('--color-blue', c.blue);
+    root.setProperty('--color-blue-deep', mixHex(c.blue, '#1B3A4B', 0.45));
+    root.setProperty('--color-blue-soft', mixHex(c.blue, '#FFFFFF', 0.38));
+    root.setProperty('--color-blue-wash', mixHex(c.blue, '#FFFFFF', 0.16));
+
+    root.setProperty('--color-cream', c.cream);
+    root.setProperty('--color-cream-card', mixHex(c.cream, '#FFFFFF', 0.25));
+    root.setProperty('--color-cream-deep', mixHex(c.cream, c.tan, 0.52));
+
+    root.setProperty('--color-tan', c.tan);
+    root.setProperty('--color-tan-deep', mixHex(c.tan, c.brown, 0.72));
+
+    root.setProperty('--color-brown', c.brown);
+    root.setProperty('--color-brown-mid', mixHex(c.brown, c.cream, 0.78));
+    root.setProperty('--color-brown-soft', mixHex(c.brown, c.cream, 0.6));
+    root.setProperty('--color-brown-dark', mixHex(c.brown, '#180E08', 0.62));
+
+    root.setProperty('--color-red', c.red);
+    root.setProperty('--color-red-deep', mixHex(c.red, '#2D0907', 0.72));
+    root.setProperty('--color-red-soft', mixHex(c.red, '#FFFBF4', 0.14));
+
+    const name = appState.settings.brandName || 'My Creator Brand';
+    document.title = `${name} — Command Center`;
+    const sbName = document.getElementById('sidebarBrandName');
+    const sbHandle = document.getElementById('sidebarBrandHandle');
+    const mName = document.getElementById('mobileBrandName');
+    if (sbName) sbName.textContent = name;
+    if (sbHandle) sbHandle.textContent = appState.settings.handle || '';
+    if (mName) mName.textContent = name;
+  }
+
+  function renderBirds() {
+    const sb = document.getElementById('sidebarBird');
+    const mb = document.getElementById('mobileBird');
+    if (sb) sb.innerHTML = B.getSVG('happy');
+    if (mb) mb.innerHTML = B.getSVG('happy');
+  }
+
+  function updateChrome() {
+    // Date display
+    const dateEl = document.getElementById('topbarDate');
+    if (dateEl) {
+      dateEl.textContent = new Date().toLocaleDateString(undefined, {
+        weekday: 'long',
+        month: 'long',
+        day: 'numeric'
+      });
+    }
+
+    // Active nav buttons
+    document.querySelectorAll('[data-view]').forEach((btn) => {
+      if (btn.disabled) return;
+      btn.classList.toggle('active', btn.dataset.view === ui.view);
+    });
+
+    // Collab due-alert badge
+    const alertBadge = document.getElementById('navCollabAlerts');
+    if (alertBadge && window.BusinessTools) {
+      const alertCount = window.BusinessTools.getActiveCollabAlerts(appState).length;
+      alertBadge.textContent = String(alertCount);
+      alertBadge.hidden = alertCount === 0;
+    }
+
+    // Ideas count badge
+    const badge = document.getElementById('navIdeasCount');
+    if (badge) {
+      const count = appState.ideas.length;
+      badge.textContent = String(count);
+      badge.hidden = count === 0;
+    }
+
+    // Sample banner
+    const banner = document.getElementById('sampleBanner');
+    if (banner) {
+      banner.hidden = !S.hasSampleData(appState);
+    }
+  }
+
+  /* ---------- Toast Notifications (NO GREEN!) ---------- */
+  function showToast(message, opts) {
+    const stack = document.getElementById('toastStack');
+    if (!stack) return;
+    const el = document.createElement('div');
+    el.className = 'toast' + (opts && opts.warn ? ' toast-warn' : '');
+    el.innerHTML = `<span aria-hidden="true">${opts && opts.warn ? '!' : '&#10022;'}</span><span>${S.escapeHTML(message)}</span>`;
+    stack.appendChild(el);
+    window.setTimeout(() => {
+      el.style.opacity = '0';
+      el.style.transition = 'opacity 0.2s ease';
+      window.setTimeout(() => el.remove(), 220);
+    }, (opts && opts.duration) || 2600);
+  }
+
+  /* ---------- Domain Lookups ---------- */
+  function getPostType(typeId) {
+    return (
+      appState.settings.postTypes.find((t) => t.id === typeId) ||
+      appState.settings.postTypes[0] || { id: 'regular', label: 'Regular', color: '#347798' }
+    );
+  }
+
+  function getNextDeadlinePost() {
+    const todayISO = S.toISODate(new Date());
+    const upcoming = appState.posts
+      .filter((p) => p.status !== 'Posted' && p.date && p.date >= todayISO)
+      .sort((a, b) => a.date.localeCompare(b.date));
+    return upcoming[0] || null;
+  }
+
+  function ensureTop3Tasks() {
+    return appState.todayTasks.slice(0, 3);
+  }
+
+  function getFilteredPosts() {
+    return appState.posts
+      .filter((p) => {
+        if (ui.filters.platform && p.platform !== ui.filters.platform) return false;
+        if (ui.filters.postTypeId && p.postTypeId !== ui.filters.postTypeId) return false;
+        if (ui.filters.pillar && p.pillar !== ui.filters.pillar) return false;
+        if (ui.filters.status && p.status !== ui.filters.status) return false;
+        return true;
+      })
+      .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  }
+
+  function daysUntil(iso) {
+    const today = S.parseISODate(S.toISODate(new Date()));
+    const target = S.parseISODate(iso);
+    return Math.round((target - today) / (1000 * 60 * 60 * 24));
+  }
+
+  function friendlyDueText(iso) {
+    const diff = daysUntil(iso);
+    if (diff === 0) return 'Due today';
+    if (diff === 1) return 'Due tomorrow';
+    if (diff > 1) return `In ${diff} days`;
+    return `${Math.abs(diff)} day${Math.abs(diff) === 1 ? '' : 's'} ago`;
+  }
+
+  /* ---------- Main Render Switch ---------- */
+  function renderAll() {
+    applyTheme();
+    renderBirds();
+    updateChrome();
+
+    const mount = document.getElementById('mainContent');
+    if (!mount) return;
+
+    if (ui.view === 'today') {
+      renderTodayView(mount);
+    } else if (ui.view === 'calendar') {
+      renderCalendarView(mount);
+    } else if (ui.view === 'collabs' && window.BusinessTools) {
+      window.BusinessTools.renderCollabsView(mount);
+    } else if ((ui.view === 'ideas' || ui.view === 'ideas-drawer') && window.BusinessTools) {
+      window.BusinessTools.renderIdeasBankView(mount);
+    } else if (ui.view === 'broll' && window.BusinessTools) {
+      window.BusinessTools.renderBrollView(mount);
+    } else if (ui.view === 'boards' && window.BusinessTools) {
+      window.BusinessTools.renderBoardsView(mount);
+    } else if (ui.view === 'results' && window.BusinessTools) {
+      window.BusinessTools.renderResultsView(mount);
+    } else if (ui.view === 'focus' && window.AdhdHelpers) {
+      window.AdhdHelpers.renderFocusView(mount);
+    } else if (ui.view === 'rhythm' && window.AdhdHelpers) {
+      window.AdhdHelpers.renderRhythmView(mount);
+    } else if (ui.view === 'settings') {
+      renderSettingsView(mount);
+    }
+  }
+
+  function buildCollabCalChipHTML(collab) {
+    const alert = window.BusinessTools ? window.BusinessTools.getCollabAlertLevel(collab) : null;
+    return `
+      <button
+        type="button"
+        class="collab-cal-chip ${alert ? 'is-alert' : ''}"
+        data-cal-collab-id="${S.escapeHTML(collab.id)}"
+        title="Open brand collab due ${S.escapeHTML(collab.dueDate)}"
+      >
+        Collab Due: ${S.escapeHTML(collab.brand)}
+        ${alert ? `<div style="font-size:0.65rem;margin-top:2px;">&#9873; ${S.escapeHTML(alert.label)}</div>` : ''}
+      </button>
+    `;
+  }
+
+  function openMobileMoreMenu() {
+    const modalRoot = document.getElementById('modalRoot');
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop" id="moreBackdrop" role="dialog" aria-modal="true" aria-label="More tools">
+        <div class="modal-panel modal-panel-sm">
+          <div class="modal-header">
+            <h2 class="modal-title">More Tools</h2>
+            <button type="button" class="btn-icon" id="closeMoreBtn">&times;</button>
+          </div>
+          <div class="modal-body">
+            <div class="more-menu-grid">
+              <button type="button" class="more-menu-btn" data-jump="ideas">
+                <span>Ideas &amp; Hooks</span>
+              </button>
+              <button type="button" class="more-menu-btn" data-jump="rhythm">
+                <span>Weekly Rhythm</span>
+              </button>
+              <button type="button" class="more-menu-btn" data-jump="broll">
+                <span>B-roll Library</span>
+              </button>
+              <button type="button" class="more-menu-btn" data-jump="boards">
+                <span>Inspo Boards</span>
+              </button>
+              <button type="button" class="more-menu-btn" data-jump="results">
+                <span>Results</span>
+              </button>
+              <button type="button" class="more-menu-btn" data-jump="settings">
+                <span>Settings</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    const close = () => { modalRoot.innerHTML = ''; };
+    document.getElementById('closeMoreBtn').addEventListener('click', close);
+    document.getElementById('moreBackdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'moreBackdrop') close();
+    });
+    modalRoot.querySelectorAll('[data-jump]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        close();
+        switchView(btn.dataset.jump);
+      });
+    });
+  }
+
+  /* ========================================================================
+     1. TODAY SCREEN (Calm: Top 3 tasks, next deadline, ONE big button)
+     ======================================================================== */
+  function renderTodayView(mount) {
+    const tasks = ensureTop3Tasks();
+    const unfinished = tasks.find((t) => !t.done);
+    const allDone = tasks.length > 0 && !unfinished;
+    const deadlinePost = getNextDeadlinePost();
+    const hour = new Date().getHours();
+    const greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+
+    const top3HTML = tasks.length
+      ? tasks
+          .map((task) => {
+            const linked = task.postId ? appState.posts.find((p) => p.id === task.postId) : null;
+            return `
+              <li class="top3-item ${task.done ? 'done' : ''}">
+                <button type="button" class="top3-check" data-action="toggle-task" data-id="${S.escapeHTML(task.id)}" aria-label="Mark task ${task.done ? 'not done' : 'done'}">
+                  ${task.done ? '&#10003;' : ''}
+                </button>
+                <div class="top3-body">
+                  <div class="top3-title" data-action="open-task" data-id="${S.escapeHTML(task.id)}">
+                    ${S.escapeHTML(task.text)}
+                  </div>
+                  <div class="top3-meta">
+                    ${task.isSample ? '<span class="stamp-badge stamp-badge-inline">Sample</span>' : ''}
+                    ${linked ? `<span>${S.escapeHTML(linked.platform)} &bull; ${S.escapeHTML(linked.status)}</span>` : '<span>Tap to focus or edit below</span>'}
+                  </div>
+                </div>
+              </li>
+            `;
+          })
+          .join('')
+      : `<div class="empty-state" style="padding:20px;">
+           <p style="margin:0;">Your top 3 slots are open. Pick one small win below!</p>
+         </div>`;
+
+    let deadlineHTML = '';
+    if (deadlinePost) {
+      const dt = S.parseISODate(deadlinePost.date);
+      const monthShort = dt.toLocaleDateString(undefined, { month: 'short' });
+      const dayNum = dt.getDate();
+      const pt = getPostType(deadlinePost.postTypeId);
+      deadlineHTML = `
+        <div>
+          <div class="deadline-date-stamp" aria-label="Next deadline date">
+            <span class="deadline-month">${S.escapeHTML(monthShort)}</span>
+            <span class="deadline-day">${dayNum}</span>
+          </div>
+          <div class="deadline-title">${S.escapeHTML(deadlinePost.title)}</div>
+          <div class="deadline-meta">
+            ${S.escapeHTML(friendlyDueText(deadlinePost.date))} &bull; ${S.escapeHTML(deadlinePost.platform)}
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px;">
+            <span class="pill-tag pill-type" style="background:${S.escapeHTML(pt.color)}">${S.escapeHTML(pt.label)}</span>
+            <span class="pill-tag status-${S.escapeHTML(deadlinePost.status)}">${S.escapeHTML(deadlinePost.status)}</span>
+          </div>
+        </div>
+        <button type="button" class="btn btn-blue-soft btn-sm" id="openDeadlineBtn" data-post-id="${S.escapeHTML(deadlinePost.id)}">
+          Open Posting Pack
+        </button>
+      `;
+    } else {
+      deadlineHTML = `
+        <div>
+          <h3 style="margin-bottom:8px;">All clear ahead</h3>
+          <p class="deadline-meta">No upcoming unposted deadlines on your calendar yet.</p>
+        </div>
+        <button type="button" class="btn btn-blue-soft btn-sm" id="todayGoCalendarBtn">
+          Plan on Calendar
+        </button>
+      `;
+    }
+
+    const todayCtx = B.Brain.getContextualTodayMessage(appState);
+    const birdieMood = allDone ? 'proud' : todayCtx.mood;
+    const birdieLine = allDone
+      ? B.Brain.getMessage('today_all_done')
+      : (ui.todayCustomMsg || todayCtx.text);
+
+    mount.innerHTML = `
+      <div class="today-wrap">
+        <section class="today-hero" aria-label="Today's focus">
+          <div class="today-hero-grid">
+            <div>
+              <div class="today-greeting-eyebrow">${S.escapeHTML(greet)} &bull; ${S.escapeHTML(appState.settings.brandName)}</div>
+              <h1 class="today-title">${allDone ? 'Nest is spotless.' : 'Just one thing next.'}</h1>
+              <div class="birdie-speech-inline">
+                &ldquo;${S.escapeHTML(birdieLine)}&rdquo;
+                <span class="birdie-speech-meta">${S.escapeHTML(B.Brain.getLabel())}</span>
+              </div>
+            </div>
+            <div class="today-bird-stage" id="todayBirdStage" title="Click Birdie for a pep talk!">
+              ${B.getSVG(birdieMood)}
+            </div>
+          </div>
+
+          <div class="today-cta-row">
+            <button type="button" class="btn btn-hero" id="doThisNextBtn">
+              Do this next &rarr;
+            </button>
+            <span class="next-up-hint">
+              ${
+                unfinished
+                  ? `Next: ${S.escapeHTML(unfinished.text)}`
+                  : deadlinePost
+                    ? `Next deadline: ${S.escapeHTML(deadlinePost.title)}`
+                    : 'Pick a tiny win to begin'
+              }
+            </span>
+          </div>
+        </section>
+
+        <section class="today-grid" aria-label="Top priorities and deadline">
+          <div class="card">
+            <div class="section-label-row">
+              <h2 class="section-heading">Top 3 Today</h2>
+              <span class="tiny-pill">${tasks.filter((t) => t.done).length} / ${tasks.length || 3} done</span>
+            </div>
+            <ul class="top3-list">${top3HTML}</ul>
+          </div>
+
+          <div class="card deadline-card">
+            <div>
+              <div class="section-label-row">
+                <h2 class="section-heading">Next Deadline</h2>
+              </div>
+              ${deadlineHTML}
+            </div>
+          </div>
+        </section>
+
+        <!-- Everything else tucked neatly away -->
+        <details class="tucked-away-box" id="tuckedTodayBox">
+          <summary>
+            <span>Tucked away: edit Top 3 or jump somewhere else</span>
+            <span aria-hidden="true">&#9662;</span>
+          </summary>
+          <div class="tucked-away-body" style="flex-direction:column;">
+            <form id="editTop3Form" style="display:flex;flex-direction:column;gap:8px;width:100%;">
+              ${[0, 1, 2]
+                .map((i) => {
+                  const t = appState.todayTasks[i];
+                  return `
+                    <input
+                      type="text"
+                      class="input"
+                      name="task_${i}"
+                      placeholder="Top task #${i + 1}"
+                      value="${t ? S.escapeHTML(t.text) : ''}"
+                    />
+                  `;
+                })
+                .join('')}
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+                <button type="submit" class="btn btn-primary btn-sm">Save Top 3</button>
+                <button type="button" class="btn btn-soft btn-sm" id="tuckedNewPostBtn">+ New Post</button>
+                <button type="button" class="btn btn-soft btn-sm" id="tuckedCalendarBtn">Open Calendar</button>
+                <button type="button" class="btn btn-soft btn-sm" id="tuckedSettingsBtn">Settings</button>
+              </div>
+            </form>
+          </div>
+        </details>
+      </div>
+    `;
+
+    // Bind Today interactions
+    document.getElementById('todayBirdStage').addEventListener('click', () => {
+      ui.todayCustomMsg = B.Brain.getMessage(allDone ? 'today_all_done' : 'today_ready');
+      renderTodayView(mount);
+    });
+
+    document.getElementById('doThisNextBtn').addEventListener('click', () => {
+      const next = appState.todayTasks.slice(0, 3).find((t) => !t.done);
+      if (window.AdhdHelpers) {
+        if (next) {
+          window.AdhdHelpers.launchFocusForTask(next.text, next.postId || null);
+          return;
+        }
+        if (deadlinePost) {
+          window.AdhdHelpers.launchFocusForTask(deadlinePost.title, deadlinePost.id);
+          return;
+        }
+      }
+      if (next && next.postId && appState.posts.some((p) => p.id === next.postId)) {
+        openPostingPackModal(next.postId);
+      } else if (deadlinePost) {
+        openPostingPackModal(deadlinePost.id);
+      } else {
+        openPostingPackModal(null);
+      }
+    });
+
+    const openDl = document.getElementById('openDeadlineBtn');
+    if (openDl) {
+      openDl.addEventListener('click', () => openPostingPackModal(openDl.dataset.postId));
+    }
+
+    const goCal = document.getElementById('todayGoCalendarBtn');
+    if (goCal) {
+      goCal.addEventListener('click', () => switchView('calendar'));
+    }
+
+    mount.querySelectorAll('[data-action="toggle-task"]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const task = appState.todayTasks.find((t) => t.id === btn.dataset.id);
+        if (!task) return;
+        task.done = !task.done;
+        S.saveState(appState);
+        if (task.done) showToast(B.Brain.getMessage('task_checked'));
+        renderTodayView(mount);
+      });
+    });
+
+    mount.querySelectorAll('[data-action="open-task"]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const task = appState.todayTasks.find((t) => t.id === el.dataset.id);
+        if (!task) return;
+        if (task.postId && appState.posts.some((p) => p.id === task.postId)) {
+          openPostingPackModal(task.postId);
+        } else {
+          const box = document.getElementById('tuckedTodayBox');
+          if (box) box.open = true;
+        }
+      });
+    });
+
+    document.getElementById('editTop3Form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const updated = [];
+      for (let i = 0; i < 3; i++) {
+        const val = String(fd.get(`task_${i}`) || '').trim();
+        if (!val) continue;
+        const prev = appState.todayTasks[i];
+        updated.push({
+          id: prev ? prev.id : S.uid('task'),
+          isSample: prev && prev.text === val ? prev.isSample : false,
+          text: val,
+          postId: prev && prev.text === val ? prev.postId : null,
+          done: prev && prev.text === val ? prev.done : false
+        });
+      }
+      appState.todayTasks = updated;
+      S.saveState(appState);
+      showToast('Top 3 saved.');
+      renderTodayView(mount);
+    });
+
+    document.getElementById('tuckedNewPostBtn').addEventListener('click', () => openPostingPackModal(null));
+    document.getElementById('tuckedCalendarBtn').addEventListener('click', () => switchView('calendar'));
+    document.getElementById('tuckedSettingsBtn').addEventListener('click', () => switchView('settings'));
+  }
+
+  /* ========================================================================
+     2. CONTENT CALENDAR (Month, Week, List + Drag & Drop + Filters)
+     ======================================================================== */
+  function renderCalendarView(mount) {
+    const anchor = S.parseISODate(ui.calAnchorDate);
+    let periodLabel = S.formatMonthYear(anchor);
+    if (ui.calView === 'week') {
+      const start = getWeekStart(anchor);
+      const end = S.parseISODate(S.addDays(start, 6));
+      periodLabel = `${start.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} – ${end.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+    } else if (ui.calView === 'list') {
+      periodLabel = 'All Scheduled & Draft Posts';
+    }
+
+    const activeFilterCount = Object.values(ui.filters).filter(Boolean).length;
+    const filteredPosts = getFilteredPosts();
+
+    mount.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Content Calendar</h1>
+          <p class="page-subtitle">Click any post to open its Posting Pack, or drag it onto a new date.</p>
+        </div>
+        <button type="button" class="btn btn-primary" id="newPostBtn">+ New Post</button>
+      </div>
+
+      <section class="calendar-toolbar" aria-label="Calendar controls and filters">
+        <div class="cal-top-row">
+          <div class="segmented" role="tablist" aria-label="Calendar layout">
+            <button type="button" class="${ui.calView === 'month' ? 'active' : ''}" data-calview="month">Month</button>
+            <button type="button" class="${ui.calView === 'week' ? 'active' : ''}" data-calview="week">Week</button>
+            <button type="button" class="${ui.calView === 'list' ? 'active' : ''}" data-calview="list">List</button>
+          </div>
+
+          ${
+            ui.calView === 'list'
+              ? `<div class="cal-period-label">${S.escapeHTML(periodLabel)}</div>`
+              : `
+                <div class="cal-nav-group">
+                  <button type="button" class="btn-icon" id="calPrevBtn" aria-label="Previous period">&larr;</button>
+                  <div class="cal-period-label">${S.escapeHTML(periodLabel)}</div>
+                  <button type="button" class="btn-icon" id="calNextBtn" aria-label="Next period">&rarr;</button>
+                  <button type="button" class="btn btn-soft btn-sm" id="calTodayBtn">Today</button>
+                </div>
+              `
+          }
+        </div>
+
+        <div class="filter-row">
+          <select class="filter-select" id="filterPlatform" aria-label="Filter by platform">
+            <option value="">All Platforms</option>
+            ${appState.settings.platforms
+              .map((pl) => `<option value="${S.escapeHTML(pl)}" ${ui.filters.platform === pl ? 'selected' : ''}>${S.escapeHTML(pl)}</option>`)
+              .join('')}
+          </select>
+
+          <select class="filter-select" id="filterType" aria-label="Filter by post type">
+            <option value="">All Post Types</option>
+            ${appState.settings.postTypes
+              .map((t) => `<option value="${S.escapeHTML(t.id)}" ${ui.filters.postTypeId === t.id ? 'selected' : ''}>${S.escapeHTML(t.label)}</option>`)
+              .join('')}
+          </select>
+
+          <select class="filter-select" id="filterPillar" aria-label="Filter by pillar">
+            <option value="">All Pillars</option>
+            ${appState.settings.pillars
+              .map((pi) => `<option value="${S.escapeHTML(pi)}" ${ui.filters.pillar === pi ? 'selected' : ''}>${S.escapeHTML(pi)}</option>`)
+              .join('')}
+          </select>
+
+          <select class="filter-select" id="filterStatus" aria-label="Filter by status">
+            <option value="">All Statuses</option>
+            ${appState.settings.statuses
+              .map((st) => `<option value="${S.escapeHTML(st)}" ${ui.filters.status === st ? 'selected' : ''}>${S.escapeHTML(st)}</option>`)
+              .join('')}
+          </select>
+
+          ${
+            activeFilterCount
+              ? `<button type="button" class="btn btn-danger-soft btn-sm" id="clearFiltersBtn">Clear (${activeFilterCount})</button>`
+              : ''
+          }
+          <span class="cal-hint">${filteredPosts.length} post${filteredPosts.length === 1 ? '' : 's'} shown</span>
+        </div>
+      </section>
+
+      <div id="calendarStage"></div>
+    `;
+
+    // Bind toolbar controls
+    document.getElementById('newPostBtn').addEventListener('click', () => openPostingPackModal(null));
+    mount.querySelectorAll('[data-calview]').forEach((b) => {
+      b.addEventListener('click', () => {
+        ui.calView = b.dataset.calview;
+        renderCalendarView(mount);
+      });
+    });
+
+    const prevBtn = document.getElementById('calPrevBtn');
+    const nextBtn = document.getElementById('calNextBtn');
+    const todayBtn = document.getElementById('calTodayBtn');
+    if (prevBtn) prevBtn.addEventListener('click', () => shiftCalendar(-1));
+    if (nextBtn) nextBtn.addEventListener('click', () => shiftCalendar(1));
+    if (todayBtn) {
+      todayBtn.addEventListener('click', () => {
+        ui.calAnchorDate = S.toISODate(new Date());
+        renderCalendarView(mount);
+      });
+    }
+
+    document.getElementById('filterPlatform').addEventListener('change', (e) => {
+      ui.filters.platform = e.target.value;
+      renderCalendarView(mount);
+    });
+    document.getElementById('filterType').addEventListener('change', (e) => {
+      ui.filters.postTypeId = e.target.value;
+      renderCalendarView(mount);
+    });
+    document.getElementById('filterPillar').addEventListener('change', (e) => {
+      ui.filters.pillar = e.target.value;
+      renderCalendarView(mount);
+    });
+    document.getElementById('filterStatus').addEventListener('change', (e) => {
+      ui.filters.status = e.target.value;
+      renderCalendarView(mount);
+    });
+    const clearBtn = document.getElementById('clearFiltersBtn');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', () => {
+        ui.filters = { platform: '', postTypeId: '', pillar: '', status: '' };
+        renderCalendarView(mount);
+      });
+    }
+
+    const stage = document.getElementById('calendarStage');
+    if (ui.calView === 'month') renderMonthGrid(stage, anchor, filteredPosts);
+    else if (ui.calView === 'week') renderWeekGrid(stage, anchor, filteredPosts);
+    else renderListView(stage, filteredPosts);
+  }
+
+  function shiftCalendar(dir) {
+    const d = S.parseISODate(ui.calAnchorDate);
+    if (ui.calView === 'month') {
+      d.setDate(1);
+      d.setMonth(d.getMonth() + dir);
+    } else {
+      d.setDate(d.getDate() + dir * 7);
+    }
+    ui.calAnchorDate = S.toISODate(d);
+    renderAll();
+  }
+
+  function getWeekStart(dateObj) {
+    const d = new Date(dateObj);
+    d.setDate(d.getDate() - d.getDay()); // Sunday start
+    return d;
+  }
+
+  function buildPostChipHTML(post) {
+    const pt = getPostType(post.postTypeId);
+    return `
+      <div
+        class="post-chip"
+        draggable="true"
+        role="button"
+        tabindex="0"
+        data-post-id="${S.escapeHTML(post.id)}"
+        style="--chip-color:${S.escapeHTML(pt.color)}"
+        title="Click to open Posting Pack or drag to reschedule"
+      >
+        <div class="post-chip-title">${S.escapeHTML(post.title)}</div>
+        <div class="post-chip-meta">
+          <span>${S.escapeHTML(post.platform)}</span>
+          <span class="pill-tag status-${S.escapeHTML(post.status)}" style="padding:0 5px;font-size:0.62rem;">${S.escapeHTML(post.status)}</span>
+          ${post.isSample ? '<span class="stamp-badge stamp-badge-inline">Sample</span>' : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  function wireDragAndOpen(container) {
+    // Post chips: dragstart, dragend, click
+    container.querySelectorAll('.post-chip').forEach((chip) => {
+      const id = chip.dataset.postId;
+      chip.addEventListener('dragstart', (e) => {
+        ui.dragPostId = id;
+        chip.classList.add('dragging');
+        if (e.dataTransfer) {
+          e.dataTransfer.setData('text/plain', id);
+          e.dataTransfer.effectAllowed = 'move';
+        }
+      });
+      chip.addEventListener('dragend', () => {
+        ui.dragPostId = null;
+        chip.classList.remove('dragging');
+        container.querySelectorAll('.drag-over').forEach((el) => el.classList.remove('drag-over'));
+      });
+      chip.addEventListener('click', () => openPostingPackModal(id));
+      chip.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openPostingPackModal(id);
+        }
+      });
+    });
+
+    // Drop zones (cells / week columns)
+    container.querySelectorAll('[data-drop-date]').forEach((zone) => {
+      zone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+        zone.classList.add('drag-over');
+      });
+      zone.addEventListener('dragleave', (e) => {
+        if (!zone.contains(e.relatedTarget)) {
+          zone.classList.remove('drag-over');
+        }
+      });
+      zone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        zone.classList.remove('drag-over');
+        const id = (e.dataTransfer && e.dataTransfer.getData('text/plain')) || ui.dragPostId;
+        const targetDate = zone.dataset.dropDate;
+        if (!id || !targetDate) return;
+        const post = appState.posts.find((p) => p.id === id);
+        if (!post || post.date === targetDate) return;
+        post.date = targetDate;
+        S.saveState(appState);
+        showToast(`${B.Brain.getMessage('post_rescheduled')} (${S.formatReadableDate(targetDate)})`);
+        renderAll();
+      });
+    });
+
+    // Quick add '+' buttons on date cells
+    container.querySelectorAll('[data-add-date]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openPostingPackModal(null, btn.dataset.addDate);
+      });
+    });
+
+    // Collab due-date chips
+    container.querySelectorAll('[data-cal-collab-id]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (window.BusinessTools) {
+          window.BusinessTools.openCollabModal(btn.dataset.calCollabId);
+        }
+      });
+    });
+  }
+
+  function getOpenCollabsForDate(iso) {
+    if (!window.BusinessTools) return [];
+    return (appState.collabs || []).filter(
+      (c) => c.dueDate === iso && !window.BusinessTools.CLOSED_STAGES.has(c.stage)
+    );
+  }
+
+  function renderMonthGrid(stage, anchor, posts) {
+    const todayISO = S.toISODate(new Date());
+    const year = anchor.getFullYear();
+    const month = anchor.getMonth();
+    const firstOfMonth = new Date(year, month, 1);
+    const startOffset = firstOfMonth.getDay();
+    const gridStart = new Date(year, month, 1 - startOffset);
+
+    const byDate = {};
+    posts.forEach((p) => {
+      if (!byDate[p.date]) byDate[p.date] = [];
+      byDate[p.date].push(p);
+    });
+
+    const dows = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const cells = [];
+    for (let i = 0; i < 42; i++) {
+      const cellDate = new Date(gridStart);
+      cellDate.setDate(gridStart.getDate() + i);
+      const iso = S.toISODate(cellDate);
+      const isCurrentMonth = cellDate.getMonth() === month;
+      const isToday = iso === todayISO;
+      const dayPosts = byDate[iso] || [];
+      const dayCollabs = getOpenCollabsForDate(iso);
+      cells.push(`
+        <div class="cal-cell ${isCurrentMonth ? '' : 'other-month'} ${isToday ? 'is-today' : ''}" data-drop-date="${iso}">
+          <div class="cal-cell-head">
+            <span class="cal-day-num">${cellDate.getDate()}</span>
+            <button type="button" class="cal-cell-add" data-add-date="${iso}" title="Add post on ${iso}" aria-label="Add post on ${iso}">+</button>
+          </div>
+          ${dayCollabs.map(buildCollabCalChipHTML).join('')}
+          ${dayPosts.map(buildPostChipHTML).join('')}
+        </div>
+      `);
+    }
+
+    stage.innerHTML = `
+      <div class="month-wrapper">
+        <div class="month-dow-row">${dows.map((d) => `<div class="month-dow">${d}</div>`).join('')}</div>
+        <div class="month-grid">${cells.join('')}</div>
+      </div>
+    `;
+    wireDragAndOpen(stage);
+  }
+
+  function renderWeekGrid(stage, anchor, posts) {
+    const todayISO = S.toISODate(new Date());
+    const start = getWeekStart(anchor);
+    const cols = [];
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(start);
+      d.setDate(start.getDate() + i);
+      const iso = S.toISODate(d);
+      const isToday = iso === todayISO;
+      const dayPosts = posts.filter((p) => p.date === iso);
+      const dayCollabs = getOpenCollabsForDate(iso);
+      cols.push(`
+        <div class="week-col ${isToday ? 'is-today' : ''}" data-drop-date="${iso}">
+          <div class="week-col-head">
+            <div>
+              <div class="week-col-day">${d.toLocaleDateString(undefined, { weekday: 'short' })}</div>
+              <div class="week-col-date">${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</div>
+            </div>
+            <button type="button" class="btn-icon" data-add-date="${iso}" title="Add post" aria-label="Add post on ${iso}">+</button>
+          </div>
+          ${dayCollabs.map(buildCollabCalChipHTML).join('')}
+          ${
+            dayPosts.length
+              ? dayPosts.map(buildPostChipHTML).join('')
+              : dayCollabs.length
+                ? ''
+                : `<div style="font-size:0.78rem;color:var(--color-brown-soft);font-weight:700;padding:8px 2px;">Open spot</div>`
+          }
+        </div>
+      `);
+    }
+    stage.innerHTML = `<div class="week-grid">${cols.join('')}</div>`;
+    wireDragAndOpen(stage);
+  }
+
+  function renderListView(stage, posts) {
+    if (!posts.length) {
+      stage.innerHTML = `
+        <div class="empty-state">
+          <h3>No posts match these filters</h3>
+          <p>Try clearing a filter or create a brand-new post.</p>
+          <button type="button" class="btn btn-primary" id="emptyNewPostBtn">+ New Post</button>
+        </div>
+      `;
+      document.getElementById('emptyNewPostBtn').addEventListener('click', () => openPostingPackModal(null));
+      return;
+    }
+
+    stage.innerHTML = `
+      <div class="list-view">
+        ${posts
+          .map((p) => {
+            const pt = getPostType(p.postTypeId);
+            return `
+              <article class="list-post-card" style="--chip-color:${S.escapeHTML(pt.color)}">
+                <div class="list-post-main" data-open-post="${S.escapeHTML(p.id)}">
+                  <div class="list-post-title">
+                    <span>${S.escapeHTML(p.title)}</span>
+                    ${p.isSample ? '<span class="stamp-badge stamp-badge-inline">Sample</span>' : ''}
+                  </div>
+                  <div class="list-post-tags">
+                    <span class="pill-tag pill-platform">${S.escapeHTML(p.platform)}</span>
+                    <span class="pill-tag pill-type" style="background:${S.escapeHTML(pt.color)}">${S.escapeHTML(pt.label)}</span>
+                    <span class="pill-tag pill-pillar">${S.escapeHTML(p.pillar)}</span>
+                    <span class="pill-tag status-${S.escapeHTML(p.status)}">${S.escapeHTML(p.status)}</span>
+                  </div>
+                </div>
+                <div class="list-post-controls">
+                  <input type="date" class="inline-date-input" data-reschedule-id="${S.escapeHTML(p.id)}" value="${S.escapeHTML(p.date || '')}" aria-label="Change date for ${S.escapeHTML(p.title)}" />
+                  <button type="button" class="btn btn-blue-soft btn-sm" data-open-post="${S.escapeHTML(p.id)}">Posting Pack</button>
+                </div>
+              </article>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+
+    stage.querySelectorAll('[data-open-post]').forEach((el) => {
+      el.addEventListener('click', () => openPostingPackModal(el.dataset.openPost));
+    });
+    stage.querySelectorAll('[data-reschedule-id]').forEach((input) => {
+      input.addEventListener('change', () => {
+        const post = appState.posts.find((p) => p.id === input.dataset.rescheduleId);
+        if (!post || !input.value) return;
+        post.date = input.value;
+        S.saveState(appState);
+        showToast(`${B.Brain.getMessage('post_rescheduled')} (${S.formatReadableDate(input.value)})`);
+        renderAll();
+      });
+    });
+  }
+
+  /* ========================================================================
+     3. POSTING PACK MODAL (9 fields + Copy + Copy All + Warnings + Prompter)
+     ======================================================================== */
+  const PACK_FIELDS = [
+    { key: 'hook', label: 'Hook', rows: 2, placeholder: 'The scroll-stopping first line...' },
+    { key: 'script', label: 'Script', rows: 6, placeholder: 'Write what you will say out loud (ready for the teleprompter!).' },
+    { key: 'onScreenText', label: 'On-Screen Text', rows: 2, placeholder: 'Short punchy captions displayed over the video...' },
+    { key: 'caption', label: 'Caption', rows: 3, placeholder: 'Post caption for your audience...' },
+    { key: 'hashtags', label: 'Hashtags', rows: 2, placeholder: '#nostalgia #creatorlife (aim for 5 or fewer)', isHashtags: true },
+    { key: 'seoKeywords', label: 'SEO Keywords', rows: 2, placeholder: 'Searchable phrases people type in...' },
+    { key: 'altText', label: 'Alt Text', rows: 2, placeholder: 'Describe the video/image clearly (300 chars or fewer)...', isAlt: true },
+    { key: 'productLink', label: 'Product Link', rows: 1, placeholder: 'https://...' },
+    { key: 'notes', label: 'Notes', rows: 2, placeholder: 'Lighting reminders, props, affiliate disclosure...' }
+  ];
+
+  function openPostingPackModal(postId, defaultDate, defaultPillar) {
+    const existing = postId ? appState.posts.find((p) => p.id === postId) : null;
+    const isNew = !existing;
+    const draft = existing
+      ? Object.assign({}, existing)
+      : {
+          id: S.uid('post'),
+          isSample: false,
+          title: '',
+          date: defaultDate || S.toISODate(new Date()),
+          platform: appState.settings.platforms[0] || 'TikTok',
+          postTypeId: (appState.settings.postTypes[0] && appState.settings.postTypes[0].id) || 'regular',
+          pillar: defaultPillar || appState.settings.pillars[0] || 'Nostalgia & Rediscovery',
+          status: 'Idea',
+          hook: '',
+          script: '',
+          onScreenText: '',
+          caption: '',
+          hashtags: '',
+          seoKeywords: '',
+          altText: '',
+          productLink: '',
+          notes: ''
+        };
+
+    const modalRoot = document.getElementById('modalRoot');
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop" id="packBackdrop" role="dialog" aria-modal="true" aria-labelledby="packModalTitle">
+        <div class="modal-panel">
+          <div class="modal-header">
+            <h2 class="modal-title" id="packModalTitle">
+              <span>${isNew ? 'New Post & Posting Pack' : 'Posting Pack'}</span>
+              ${draft.isSample ? '<span class="stamp-badge">Sample</span>' : ''}
+            </h2>
+            <button type="button" class="btn-icon" id="closePackBtn" aria-label="Close Posting Pack">&times;</button>
+          </div>
+
+          <div class="modal-body">
+            <div class="pack-meta-grid">
+              <div class="field pack-meta-span2">
+                <label for="packTitle">Post Title</label>
+                <input id="packTitle" class="input" type="text" placeholder="Give your post a memorable working title" value="${S.escapeHTML(draft.title)}" />
+              </div>
+              <div class="field">
+                <label for="packDate">Publish Date</label>
+                <input id="packDate" class="input" type="date" value="${S.escapeHTML(draft.date)}" />
+              </div>
+              <div class="field">
+                <label for="packPlatform">Platform</label>
+                <select id="packPlatform" class="select">
+                  ${appState.settings.platforms
+                    .map((pl) => `<option value="${S.escapeHTML(pl)}" ${draft.platform === pl ? 'selected' : ''}>${S.escapeHTML(pl)}</option>`)
+                    .join('')}
+                </select>
+              </div>
+              <div class="field">
+                <label for="packType">Post Type</label>
+                <select id="packType" class="select">
+                  ${appState.settings.postTypes
+                    .map((t) => `<option value="${S.escapeHTML(t.id)}" ${draft.postTypeId === t.id ? 'selected' : ''}>${S.escapeHTML(t.label)}</option>`)
+                    .join('')}
+                </select>
+              </div>
+              <div class="field">
+                <label for="packStatus">Status</label>
+                <select id="packStatus" class="select">
+                  ${appState.settings.statuses
+                    .map((st) => `<option value="${S.escapeHTML(st)}" ${draft.status === st ? 'selected' : ''}>${S.escapeHTML(st)}</option>`)
+                    .join('')}
+                </select>
+              </div>
+              <div class="field pack-meta-span3">
+                <label for="packPillar">Content Pillar</label>
+                <select id="packPillar" class="select">
+                  ${appState.settings.pillars
+                    .map((pi) => `<option value="${S.escapeHTML(pi)}" ${draft.pillar === pi ? 'selected' : ''}>${S.escapeHTML(pi)}</option>`)
+                    .join('')}
+                </select>
+              </div>
+            </div>
+
+            <div class="pack-actions-bar">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-blue-soft btn-sm" id="copyAllPackBtn">Copy All Fields</button>
+                <button type="button" class="btn btn-soft btn-sm" id="openTeleprompterBtn">&#9654; Open Teleprompter</button>
+              </div>
+              <span style="font-size:0.78rem;font-weight:700;color:var(--color-brown-soft);">Tip: Changes save when you click ${isNew ? 'Add to Calendar' : 'Save Post'}</span>
+            </div>
+
+            ${PACK_FIELDS.map(
+              (f) => `
+              <div class="pack-field" id="wrap_${f.key}">
+                <div class="pack-field-head">
+                  <label class="pack-field-label" for="field_${f.key}">${S.escapeHTML(f.label)}</label>
+                  <div class="pack-field-tools">
+                    ${f.isHashtags ? `<span class="counter-pill" id="count_hashtags">0 / 5 hashtags</span>` : ''}
+                    ${f.isAlt ? `<span class="counter-pill" id="count_altText">0 / 300 chars</span>` : ''}
+                    <button type="button" class="btn btn-soft btn-sm" data-copy-field="${f.key}">Copy</button>
+                  </div>
+                </div>
+                ${
+                  f.rows === 1
+                    ? `<input id="field_${f.key}" class="input" type="text" placeholder="${S.escapeHTML(f.placeholder)}" value="${S.escapeHTML(draft[f.key] || '')}" />`
+                    : `<textarea id="field_${f.key}" class="textarea" rows="${f.rows}" placeholder="${S.escapeHTML(f.placeholder)}">${S.escapeHTML(draft[f.key] || '')}</textarea>`
+                }
+                ${f.isHashtags ? `<div class="warning-line" id="warn_hashtags" hidden></div>` : ''}
+                ${f.isAlt ? `<div class="warning-line" id="warn_altText" hidden></div>` : ''}
+              </div>
+            `
+            ).join('')}
+          </div>
+
+          <div class="modal-footer">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              ${
+                !isNew
+                  ? `<button type="button" class="btn btn-danger-soft btn-sm" id="deletePostBtn">Delete Post</button>
+                     <button type="button" class="btn btn-blue-soft btn-sm" id="repurposePostBtn">Repurpose &rarr;</button>`
+                  : `<span style="font-size:0.8rem;font-weight:700;color:var(--color-brown-soft);">Draft post</span>`
+              }
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-soft" id="cancelPackBtn">Cancel</button>
+              <button type="button" class="btn btn-primary" id="savePackBtn">${isNew ? 'Add to Calendar' : 'Save Post'}</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const closeModal = () => {
+      modalRoot.innerHTML = '';
+    };
+
+    const readForm = () => {
+      const data = {
+        id: draft.id,
+        isSample: draft.isSample,
+        title: document.getElementById('packTitle').value.trim() || 'Untitled Post',
+        date: document.getElementById('packDate').value || S.toISODate(new Date()),
+        platform: document.getElementById('packPlatform').value,
+        postTypeId: document.getElementById('packType').value,
+        pillar: document.getElementById('packPillar').value,
+        status: document.getElementById('packStatus').value
+      };
+      PACK_FIELDS.forEach((f) => {
+        data[f.key] = document.getElementById(`field_${f.key}`).value;
+      });
+      return data;
+    };
+
+    const updateWarnings = () => {
+      const tagVal = document.getElementById('field_hashtags').value;
+      const tagCount = S.countHashtags(tagVal);
+      const tagBadge = document.getElementById('count_hashtags');
+      const tagWrap = document.getElementById('wrap_hashtags');
+      const tagWarn = document.getElementById('warn_hashtags');
+      tagBadge.textContent = `${tagCount} / 5 hashtags`;
+      const tooManyTags = tagCount > 5;
+      tagBadge.classList.toggle('warn', tooManyTags);
+      tagWrap.classList.toggle('has-warning', tooManyTags);
+      tagWarn.hidden = !tooManyTags;
+      if (tooManyTags) {
+        tagWarn.textContent = `Heads up: you have ${tagCount} hashtags (over the 5-hashtag sweet spot). Trim ${tagCount - 5} if you'd like it tidier.`;
+      }
+
+      const altVal = document.getElementById('field_altText').value;
+      const altLen = altVal.length;
+      const altBadge = document.getElementById('count_altText');
+      const altWrap = document.getElementById('wrap_altText');
+      const altWarn = document.getElementById('warn_altText');
+      altBadge.textContent = `${altLen} / 300 chars`;
+      const altTooLong = altLen > 300;
+      altBadge.classList.toggle('warn', altTooLong);
+      altWrap.classList.toggle('has-warning', altTooLong);
+      altWarn.hidden = !altTooLong;
+      if (altTooLong) {
+        altWarn.textContent = `Alt text is ${altLen - 300} character${altLen - 300 === 1 ? '' : 's'} over 300. Consider a quick trim.`;
+      }
+    };
+
+    updateWarnings();
+    document.getElementById('field_hashtags').addEventListener('input', updateWarnings);
+    document.getElementById('field_altText').addEventListener('input', updateWarnings);
+
+    // Individual copy buttons
+    modalRoot.querySelectorAll('[data-copy-field]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const key = btn.dataset.copyField;
+        const val = document.getElementById(`field_${key}`).value;
+        if (!val.trim()) {
+          showToast('Nothing to copy in that field yet.', { warn: true });
+          return;
+        }
+        await S.copyText(val);
+        btn.textContent = 'Copied!';
+        showToast(B.Brain.getMessage('copied_field'));
+        window.setTimeout(() => {
+          if (btn.isConnected) btn.textContent = 'Copy';
+        }, 1200);
+      });
+    });
+
+    // Copy All button
+    document.getElementById('copyAllPackBtn').addEventListener('click', async () => {
+      const data = readForm();
+      const lines = [
+        `POST: ${data.title}`,
+        `DATE: ${data.date} | ${data.platform} | ${getPostType(data.postTypeId).label} | ${data.pillar} | ${data.status}`,
+        ''
+      ];
+      PACK_FIELDS.forEach((f) => {
+        const v = (data[f.key] || '').trim();
+        if (v) {
+          lines.push(`${f.label.toUpperCase()}:`);
+          lines.push(v);
+          lines.push('');
+        }
+      });
+      await S.copyText(lines.join('\n').trim());
+      showToast(B.Brain.getMessage('copied_all'));
+    });
+
+    // Teleprompter button
+    document.getElementById('openTeleprompterBtn').addEventListener('click', () => {
+      const scriptText = document.getElementById('field_script').value.trim();
+      if (!scriptText) {
+        showToast('Add a script first so Birdie has lines to scroll!', { warn: true });
+        return;
+      }
+      openTeleprompter(scriptText, document.getElementById('packTitle').value.trim() || 'Script');
+    });
+
+    // Save
+    document.getElementById('savePackBtn').addEventListener('click', () => {
+      const updated = readForm();
+      if (isNew) {
+        appState.posts.push(updated);
+        showToast(B.Brain.getMessage('post_created'));
+      } else {
+        const idx = appState.posts.findIndex((p) => p.id === draft.id);
+        if (idx !== -1) {
+          appState.posts[idx] = Object.assign({}, appState.posts[idx], updated);
+        }
+        showToast('Posting Pack saved.');
+      }
+      S.saveState(appState);
+      closeModal();
+      renderAll();
+    });
+
+    // Delete
+    const delBtn = document.getElementById('deletePostBtn');
+    if (delBtn) {
+      delBtn.addEventListener('click', () => {
+        if (!window.confirm(`Delete "${draft.title}"? This cannot be undone.`)) return;
+        appState.posts = appState.posts.filter((p) => p.id !== draft.id);
+        appState.todayTasks.forEach((t) => {
+          if (t.postId === draft.id) t.postId = null;
+        });
+        S.saveState(appState);
+        closeModal();
+        showToast('Post deleted.');
+        renderAll();
+      });
+    }
+
+    // Repurpose / Duplicate onto another platform
+    const repBtn = document.getElementById('repurposePostBtn');
+    if (repBtn) {
+      repBtn.addEventListener('click', () => {
+        const cur = readForm();
+        const platforms = appState.settings.platforms || ['TikTok', 'YouTube', 'Facebook', 'Pinterest'];
+        const curIdx = platforms.indexOf(cur.platform);
+        const nextPlatform = platforms[(curIdx + 1) % platforms.length] || cur.platform;
+        const clone = Object.assign({}, cur, {
+          id: S.uid('post'),
+          isSample: false,
+          title: `${cur.title} (${nextPlatform})`,
+          platform: nextPlatform,
+          date: S.addDays(S.toISODate(new Date()), 2),
+          status: 'Idea',
+          notes: `Repurposed from ${cur.platform} post.${cur.notes ? ' ' + cur.notes : ''}`,
+          metrics: {}
+        });
+        appState.posts.push(clone);
+        S.saveState(appState);
+        showToast(`Repurposed for ${nextPlatform}! Ready to tweak.`);
+        renderAll();
+        openPostingPackModal(clone.id);
+      });
+    }
+
+    document.getElementById('closePackBtn').addEventListener('click', closeModal);
+    document.getElementById('cancelPackBtn').addEventListener('click', closeModal);
+    document.getElementById('packBackdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'packBackdrop') closeModal();
+    });
+  }
+
+  /* ========================================================================
+     TELEPROMPTER (Fullscreen, speed slider, text size slider, mirror toggle)
+     ======================================================================== */
+  function openTeleprompter(scriptText, title) {
+    const root = document.getElementById('teleprompterRoot');
+    let playing = false;
+    let speed = 34; // pixels per second
+    let fontSize = 38; // px
+    let mirrored = false;
+    let rafId = null;
+    let lastTs = null;
+
+    root.innerHTML = `
+      <div class="teleprompter-overlay" id="tpOverlay" role="dialog" aria-modal="true" aria-label="Teleprompter">
+        <div class="tp-controls">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" id="tpPlayBtn">&#9654; Play</button>
+            <button type="button" class="btn btn-soft btn-sm" id="tpResetBtn">Reset</button>
+            <button type="button" class="btn btn-soft btn-sm" id="tpMirrorBtn">Mirror</button>
+            <span style="font-size:0.86rem;font-weight:800;color:var(--color-tan);margin-left:6px;">${S.escapeHTML(title)}</span>
+          </div>
+
+          <div class="tp-sliders">
+            <label class="tp-control-group">
+              <span>Speed</span>
+              <input type="range" id="tpSpeedRange" min="10" max="120" value="${speed}" />
+              <span id="tpSpeedVal">${speed}</span>
+            </label>
+            <label class="tp-control-group">
+              <span>Text Size</span>
+              <input type="range" id="tpSizeRange" min="22" max="72" value="${fontSize}" />
+              <span id="tpSizeVal">${fontSize}px</span>
+            </label>
+          </div>
+
+          <button type="button" class="btn btn-danger-soft btn-sm" id="tpCloseBtn">Close</button>
+        </div>
+
+        <div class="tp-stage" id="tpStage">
+          <div class="tp-guide-line" aria-hidden="true"></div>
+          <div class="tp-text" id="tpText" style="font-size:${fontSize}px;">${S.escapeHTML(scriptText)}</div>
+        </div>
+      </div>
+    `;
+
+    const stage = document.getElementById('tpStage');
+    const tpText = document.getElementById('tpText');
+    const playBtn = document.getElementById('tpPlayBtn');
+
+    function step(ts) {
+      if (!playing) return;
+      if (lastTs != null) {
+        const dt = (ts - lastTs) / 1000;
+        stage.scrollTop += speed * dt;
+      }
+      lastTs = ts;
+      if (stage.scrollTop + stage.clientHeight >= stage.scrollHeight - 2) {
+        playing = false;
+        lastTs = null;
+        playBtn.innerHTML = '&#9654; Play';
+        return;
+      }
+      rafId = window.requestAnimationFrame(step);
+    }
+
+    function togglePlay() {
+      playing = !playing;
+      lastTs = null;
+      playBtn.innerHTML = playing ? '&#10074;&#10074; Pause' : '&#9654; Play';
+      if (playing) rafId = window.requestAnimationFrame(step);
+      else if (rafId) window.cancelAnimationFrame(rafId);
+    }
+
+    const onKey = (e) => {
+      if (e.code === 'Space') {
+        e.preventDefault();
+        togglePlay();
+      } else if (e.key === 'Escape') {
+        closeTP();
+      }
+    };
+
+    function closeTP() {
+      playing = false;
+      if (rafId) window.cancelAnimationFrame(rafId);
+      document.removeEventListener('keydown', onKey);
+      root.innerHTML = '';
+    }
+
+    document.addEventListener('keydown', onKey);
+    playBtn.addEventListener('click', togglePlay);
+    document.getElementById('tpResetBtn').addEventListener('click', () => {
+      stage.scrollTop = 0;
+    });
+    document.getElementById('tpMirrorBtn').addEventListener('click', (e) => {
+      mirrored = !mirrored;
+      tpText.classList.toggle('mirrored', mirrored);
+      e.target.textContent = mirrored ? 'Unmirror' : 'Mirror';
+    });
+    document.getElementById('tpSpeedRange').addEventListener('input', (e) => {
+      speed = Number(e.target.value);
+      document.getElementById('tpSpeedVal').textContent = String(speed);
+    });
+    document.getElementById('tpSizeRange').addEventListener('input', (e) => {
+      fontSize = Number(e.target.value);
+      tpText.style.fontSize = `${fontSize}px`;
+      document.getElementById('tpSizeVal').textContent = `${fontSize}px`;
+    });
+    document.getElementById('tpCloseBtn').addEventListener('click', closeTP);
+  }
+
+  /* ========================================================================
+     4. QUICK CAPTURE ("Idea!" button on every screen)
+     ======================================================================== */
+  function openQuickCaptureModal() {
+    const modalRoot = document.getElementById('modalRoot');
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop" id="ideaBackdrop" role="dialog" aria-modal="true" aria-labelledby="ideaModalTitle">
+        <div class="modal-panel modal-panel-sm">
+          <div class="modal-header">
+            <h2 class="modal-title" id="ideaModalTitle">&#10022; Catch that idea!</h2>
+            <button type="button" class="btn-icon" id="closeIdeaBtn" aria-label="Close quick capture">&times;</button>
+          </div>
+          <form id="quickIdeaForm">
+            <div class="modal-body">
+              <p style="margin:0;font-weight:700;color:var(--color-brown-mid);">
+                Type one quick line, save it, and jump right back to what you were doing.
+              </p>
+              <input
+                type="text"
+                id="quickIdeaInput"
+                class="input quick-idea-input"
+                placeholder="e.g. Retro cereal boxes ranking video..."
+                autocomplete="off"
+                required
+              />
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-soft" id="cancelIdeaBtn">Cancel</button>
+              <button type="submit" class="btn btn-hero" style="padding:10px 22px;font-size:0.96rem;">Save Idea</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+
+    const input = document.getElementById('quickIdeaInput');
+    window.setTimeout(() => input.focus(), 40);
+
+    const close = () => {
+      modalRoot.innerHTML = '';
+    };
+
+    document.getElementById('quickIdeaForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const text = input.value.trim();
+      if (!text) return;
+      appState.ideas.unshift({
+        id: S.uid('idea'),
+        isSample: false,
+        title: text,
+        text,
+        hook: text,
+        pillar: appState.settings.pillars[0] || '',
+        tags: ['quick-capture'],
+        createdAt: new Date().toISOString()
+      });
+      S.saveState(appState);
+      close();
+      updateChrome();
+      showToast(B.Brain.getMessage('idea_saved'));
+      if (ui.view === 'ideas' || ui.view === 'ideas-drawer') renderAll();
+    });
+
+    document.getElementById('closeIdeaBtn').addEventListener('click', close);
+    document.getElementById('cancelIdeaBtn').addEventListener('click', close);
+    document.getElementById('ideaBackdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'ideaBackdrop') close();
+    });
+  }
+
+  /* ========================================================================
+     Quick Notes View (receives Quick Capture lines in Phase 1; expands to full
+     searchable Idea & Hook Bank in Phase 2)
+     ======================================================================== */
+  function renderQuickNotesView(mount) {
+    mount.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Quick Notes</h1>
+          <p class="page-subtitle">Everything you parked with the &ldquo;Idea!&rdquo; button lands safely right here. (Full Idea &amp; Hook Bank arrives in Phase 2!)</p>
+        </div>
+        <button type="button" class="btn btn-primary" id="notesAddIdeaBtn">+ Catch an Idea</button>
+      </div>
+      ${
+        appState.ideas.length
+          ? `<div class="notes-grid">
+              ${appState.ideas
+                .map(
+                  (idea) => `
+                <article class="note-card">
+                  <div class="note-text">${S.escapeHTML(idea.text)}</div>
+                  <div class="note-footer">
+                    <span>${new Date(idea.createdAt || Date.now()).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>
+                    <div style="display:flex;gap:6px;">
+                      <button type="button" class="btn btn-blue-soft btn-sm" data-turn-post="${S.escapeHTML(idea.id)}">Make Post</button>
+                      <button type="button" class="btn btn-danger-soft btn-sm" data-del-idea="${S.escapeHTML(idea.id)}">&times;</button>
+                    </div>
+                  </div>
+                </article>
+              `
+                )
+                .join('')}
+            </div>`
+          : `<div class="empty-state">
+              <h3>No parked ideas yet</h3>
+              <p>Tap the cherry-red <strong>Idea!</strong> button on any screen whenever inspiration hits.</p>
+              <button type="button" class="btn btn-hero" style="padding:11px 22px;font-size:0.95rem;" id="emptyAddIdeaBtn">&#10022; Idea!</button>
+            </div>`
+      }
+    `;
+
+    const addBtn = document.getElementById('notesAddIdeaBtn');
+    if (addBtn) addBtn.addEventListener('click', openQuickCaptureModal);
+    const emptyBtn = document.getElementById('emptyAddIdeaBtn');
+    if (emptyBtn) emptyBtn.addEventListener('click', openQuickCaptureModal);
+
+    mount.querySelectorAll('[data-turn-post]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idea = appState.ideas.find((i) => i.id === btn.dataset.turnPost);
+        if (!idea) return;
+        const post = {
+          id: S.uid('post'),
+          isSample: false,
+          title: idea.text.slice(0, 60),
+          date: S.toISODate(new Date()),
+          platform: appState.settings.platforms[0] || 'TikTok',
+          postTypeId: (appState.settings.postTypes[0] && appState.settings.postTypes[0].id) || 'regular',
+          pillar: appState.settings.pillars[0] || 'Nostalgia & Rediscovery',
+          status: 'Idea',
+          hook: idea.text,
+          script: '',
+          onScreenText: '',
+          caption: '',
+          hashtags: '',
+          seoKeywords: '',
+          altText: '',
+          productLink: '',
+          notes: 'Created from Quick Capture.'
+        };
+        appState.posts.push(post);
+        S.saveState(appState);
+        showToast('Turned into a calendar post!');
+        openPostingPackModal(post.id);
+      });
+    });
+
+    mount.querySelectorAll('[data-del-idea]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        appState.ideas = appState.ideas.filter((i) => i.id !== btn.dataset.delIdea);
+        S.saveState(appState);
+        updateChrome();
+        renderQuickNotesView(mount);
+      });
+    });
+  }
+
+  /* ========================================================================
+     5. SETTINGS (Editable brand, colors, pillars, platforms, post types, backup)
+     ======================================================================== */
+  function renderSettingsView(mount) {
+    const s = appState.settings;
+    const hasSamples = S.hasSampleData(appState);
+
+    mount.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Settings</h1>
+          <p class="page-subtitle">Make this command center yours—every label, color, pillar, and platform is editable.</p>
+        </div>
+      </div>
+
+      <div class="settings-grid">
+        <!-- Brand Identity -->
+        <section class="card settings-card">
+          <h2>Brand Name &amp; Handle</h2>
+          <p class="settings-help">Appears in the sidebar, header, and browser tab.</p>
+          <div class="form-grid">
+            <div class="field">
+              <label for="setBrandName">Brand Name</label>
+              <input id="setBrandName" class="input" type="text" value="${S.escapeHTML(s.brandName)}" />
+            </div>
+            <div class="field">
+              <label for="setBrandHandle">Handle</label>
+              <input id="setBrandHandle" class="input" type="text" value="${S.escapeHTML(s.handle)}" />
+            </div>
+          </div>
+          <div style="margin-top:14px;">
+            <button type="button" class="btn btn-primary btn-sm" id="saveBrandBtn">Save Brand Info</button>
+          </div>
+        </section>
+
+        <!-- Theme Colors -->
+        <section class="card settings-card">
+          <h2>Colors</h2>
+          <p class="settings-help">Defaults keep the warm robin's-egg blue, cream, tan, brown &amp; red palette (zero green).</p>
+          <div class="color-row">
+            <div class="color-swatch-field">
+              <label for="colBlue">Robin's-egg</label>
+              <input type="color" id="colBlue" value="${S.escapeHTML(s.colors.blue)}" />
+            </div>
+            <div class="color-swatch-field">
+              <label for="colCream">Cream</label>
+              <input type="color" id="colCream" value="${S.escapeHTML(s.colors.cream)}" />
+            </div>
+            <div class="color-swatch-field">
+              <label for="colTan">Tan</label>
+              <input type="color" id="colTan" value="${S.escapeHTML(s.colors.tan)}" />
+            </div>
+            <div class="color-swatch-field">
+              <label for="colBrown">Brown</label>
+              <input type="color" id="colBrown" value="${S.escapeHTML(s.colors.brown)}" />
+            </div>
+            <div class="color-swatch-field">
+              <label for="colRed">Red Accent</label>
+              <input type="color" id="colRed" value="${S.escapeHTML(s.colors.red)}" />
+            </div>
+          </div>
+          <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" id="saveColorsBtn">Apply Colors</button>
+            <button type="button" class="btn btn-soft btn-sm" id="resetColorsBtn">Reset Defaults</button>
+          </div>
+        </section>
+
+        <!-- Platforms -->
+        <section class="card settings-card">
+          <h2>Platforms</h2>
+          <p class="settings-help">Add, rename, or remove the social platforms you post to.</p>
+          <div class="editable-list" id="platformsList">
+            ${s.platforms
+              .map(
+                (pl, i) => `
+              <div class="editable-row">
+                <input type="text" class="input" data-platform-idx="${i}" value="${S.escapeHTML(pl)}" />
+                <button type="button" class="btn btn-danger-soft btn-sm" data-del-platform="${i}" aria-label="Remove platform">&times;</button>
+              </div>
+            `
+              )
+              .join('')}
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input type="text" class="input" id="newPlatformInput" placeholder="New platform..." style="flex:1;min-width:140px;" />
+            <button type="button" class="btn btn-blue-soft btn-sm" id="addPlatformBtn">+ Add</button>
+            <button type="button" class="btn btn-primary btn-sm" id="savePlatformsBtn">Save</button>
+          </div>
+        </section>
+
+        <!-- Content Pillars -->
+        <section class="card settings-card">
+          <h2>Content Pillars</h2>
+          <p class="settings-help">Keep your content mix balanced across themes you love.</p>
+          <div class="editable-list" id="pillarsList">
+            ${s.pillars
+              .map(
+                (pi, i) => `
+              <div class="editable-row">
+                <input type="text" class="input" data-pillar-idx="${i}" value="${S.escapeHTML(pi)}" />
+                <button type="button" class="btn btn-danger-soft btn-sm" data-del-pillar="${i}" aria-label="Remove pillar">&times;</button>
+              </div>
+            `
+              )
+              .join('')}
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input type="text" class="input" id="newPillarInput" placeholder="New pillar..." style="flex:1;min-width:140px;" />
+            <button type="button" class="btn btn-blue-soft btn-sm" id="addPillarBtn">+ Add</button>
+            <button type="button" class="btn btn-primary btn-sm" id="savePillarsBtn">Save</button>
+          </div>
+        </section>
+
+        <!-- Post Types -->
+        <section class="card settings-card settings-card-full">
+          <h2>Post Types &amp; Colors</h2>
+          <p class="settings-help">Each post type gets its own color stripe on your calendar.</p>
+          <div class="editable-list" id="postTypesList">
+            ${s.postTypes
+              .map(
+                (t, i) => `
+              <div class="editable-row">
+                <input type="color" data-type-color="${i}" value="${S.escapeHTML(t.color)}" aria-label="Color for ${S.escapeHTML(t.label)}" />
+                <input type="text" class="input" data-type-label="${i}" value="${S.escapeHTML(t.label)}" />
+                <button type="button" class="btn btn-danger-soft btn-sm" data-del-type="${i}" aria-label="Remove post type">&times;</button>
+              </div>
+            `
+              )
+              .join('')}
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input type="color" id="newTypeColor" value="#8D6A54" style="width:42px;height:38px;border:1.5px solid var(--color-tan-deep);border-radius:10px;padding:2px;background:var(--color-cream);" />
+            <input type="text" class="input" id="newTypeInput" placeholder="New post type..." style="flex:1;min-width:160px;" />
+            <button type="button" class="btn btn-blue-soft btn-sm" id="addTypeBtn">+ Add</button>
+            <button type="button" class="btn btn-primary btn-sm" id="saveTypesBtn">Save Types</button>
+          </div>
+        </section>
+
+        <!-- Cloud Sync (Option 2: Free Supabase) -->
+        ${buildCloudSyncCardHTML()}
+
+        <!-- Backup & Sample Data -->
+        <section class="card settings-card settings-card-full">
+          <h2>Backup &amp; Sample Data</h2>
+          <p class="settings-help">Your data automatically saves inside this browser. Export a backup file anytime to keep a safe copy on your laptop.</p>
+          <div class="backup-actions">
+            <button type="button" class="btn btn-primary" id="exportBackupBtn">Export Backup (.json)</button>
+            <button type="button" class="btn btn-blue-soft" id="importBackupBtn">Import Backup</button>
+            ${
+              hasSamples
+                ? `<button type="button" class="btn btn-danger-soft" id="settingsClearSampleBtn">Clear sample data</button>`
+                : `<button type="button" class="btn btn-soft" id="settingsRestoreSampleBtn">Restore sample posts</button>`
+            }
+          </div>
+          <p style="margin:12px 0 0;font-size:0.8rem;font-weight:700;color:var(--color-brown-soft);">
+            Last saved: ${appState.meta && appState.meta.lastSavedAt ? new Date(appState.meta.lastSavedAt).toLocaleString() : 'Just now'}
+          </p>
+        </section>
+      </div>
+    `;
+
+    // Brand save
+    document.getElementById('saveBrandBtn').addEventListener('click', () => {
+      s.brandName = document.getElementById('setBrandName').value.trim() || 'My Creator Brand';
+      s.handle = document.getElementById('setBrandHandle').value.trim();
+      S.saveState(appState);
+      applyTheme();
+      showToast('Brand info updated!');
+    });
+
+    // Colors
+    document.getElementById('saveColorsBtn').addEventListener('click', () => {
+      s.colors = {
+        blue: document.getElementById('colBlue').value,
+        cream: document.getElementById('colCream').value,
+        tan: document.getElementById('colTan').value,
+        brown: document.getElementById('colBrown').value,
+        red: document.getElementById('colRed').value
+      };
+      S.saveState(appState);
+      applyTheme();
+      showToast('Colors updated!');
+    });
+    document.getElementById('resetColorsBtn').addEventListener('click', () => {
+      s.colors = Object.assign({}, S.DEFAULT_COLORS);
+      S.saveState(appState);
+      renderAll();
+      showToast('Default warm palette restored.');
+    });
+
+    // Platforms
+    document.getElementById('addPlatformBtn').addEventListener('click', () => {
+      const val = document.getElementById('newPlatformInput').value.trim();
+      if (!val) return;
+      s.platforms.push(val);
+      S.saveState(appState);
+      renderSettingsView(mount);
+    });
+    document.getElementById('savePlatformsBtn').addEventListener('click', () => {
+      const next = [];
+      mount.querySelectorAll('[data-platform-idx]').forEach((inp) => {
+        const v = inp.value.trim();
+        if (v) next.push(v);
+      });
+      if (!next.length) return showToast('Keep at least one platform.', { warn: true });
+      s.platforms = next;
+      S.saveState(appState);
+      showToast('Platforms saved!');
+    });
+    mount.querySelectorAll('[data-del-platform]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (s.platforms.length <= 1) return showToast('Keep at least one platform.', { warn: true });
+        s.platforms.splice(Number(btn.dataset.delPlatform), 1);
+        S.saveState(appState);
+        renderSettingsView(mount);
+      });
+    });
+
+    // Pillars
+    document.getElementById('addPillarBtn').addEventListener('click', () => {
+      const val = document.getElementById('newPillarInput').value.trim();
+      if (!val) return;
+      s.pillars.push(val);
+      S.saveState(appState);
+      renderSettingsView(mount);
+    });
+    document.getElementById('savePillarsBtn').addEventListener('click', () => {
+      const next = [];
+      mount.querySelectorAll('[data-pillar-idx]').forEach((inp) => {
+        const v = inp.value.trim();
+        if (v) next.push(v);
+      });
+      if (!next.length) return showToast('Keep at least one pillar.', { warn: true });
+      s.pillars = next;
+      S.saveState(appState);
+      showToast('Pillars saved!');
+    });
+    mount.querySelectorAll('[data-del-pillar]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (s.pillars.length <= 1) return showToast('Keep at least one pillar.', { warn: true });
+        s.pillars.splice(Number(btn.dataset.delPillar), 1);
+        S.saveState(appState);
+        renderSettingsView(mount);
+      });
+    });
+
+    // Post Types
+    document.getElementById('addTypeBtn').addEventListener('click', () => {
+      const label = document.getElementById('newTypeInput').value.trim();
+      if (!label) return;
+      const color = document.getElementById('newTypeColor').value;
+      s.postTypes.push({ id: S.slugify(label) + '_' + Math.random().toString(36).slice(2, 5), label, color });
+      S.saveState(appState);
+      renderSettingsView(mount);
+    });
+    document.getElementById('saveTypesBtn').addEventListener('click', () => {
+      const next = [];
+      mount.querySelectorAll('[data-type-label]').forEach((inp) => {
+        const idx = Number(inp.dataset.typeLabel);
+        const label = inp.value.trim();
+        const colorEl = mount.querySelector(`[data-type-color="${idx}"]`);
+        if (label && s.postTypes[idx]) {
+          next.push({
+            id: s.postTypes[idx].id,
+            label,
+            color: colorEl ? colorEl.value : s.postTypes[idx].color
+          });
+        }
+      });
+      if (!next.length) return showToast('Keep at least one post type.', { warn: true });
+      s.postTypes = next;
+      S.saveState(appState);
+      showToast('Post types saved!');
+    });
+    mount.querySelectorAll('[data-del-type]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (s.postTypes.length <= 1) return showToast('Keep at least one post type.', { warn: true });
+        s.postTypes.splice(Number(btn.dataset.delType), 1);
+        S.saveState(appState);
+        renderSettingsView(mount);
+      });
+    });
+
+    // Backup Export / Import
+    document.getElementById('exportBackupBtn').addEventListener('click', () => {
+      S.exportBackup(appState);
+      showToast('Backup downloaded! Keep it somewhere cozy.');
+    });
+    document.getElementById('importBackupBtn').addEventListener('click', () => {
+      document.getElementById('importBackupInput').click();
+    });
+
+    // Sample data controls
+    const clearBtn = document.getElementById('settingsClearSampleBtn');
+    if (clearBtn) clearBtn.addEventListener('click', handleClearSamples);
+    const restoreBtn = document.getElementById('settingsRestoreSampleBtn');
+    if (restoreBtn) {
+      restoreBtn.addEventListener('click', () => {
+        window.SampleData.restorePhase1Samples(appState);
+        showToast('Sample posts restored!');
+        renderAll();
+      });
+    }
+
+    bindCloudSyncControls(mount);
+  }
+
+  function buildCloudSyncCardHTML() {
+    if (!window.CloudSync) return '';
+    const CS = window.CloudSync;
+    const cfg = CS.loadConfig();
+    const configured = CS.isConfigured(cfg);
+    const signedIn = CS.isSignedIn(cfg);
+    const st = CS.getStatus();
+    const email = signedIn && cfg.session && cfg.session.user ? cfg.session.user.email : '';
+    const statusCls = st.state === 'error' || st.state === 'offline' ? 'is-error' : '';
+
+    return `
+      <section class="card settings-card settings-card-full" id="cloudSyncCard">
+        <div class="section-label-row" style="flex-wrap:wrap;margin-bottom:6px;">
+          <h2>Automatic Cloud Sync (Phone &harr; Computer)</h2>
+          <span class="sync-status-pill ${statusCls}">${S.escapeHTML(st.label)}</span>
+        </div>
+        <p class="settings-help">
+          Connect a free personal <strong>Supabase</strong> project so your phone and laptop stay synced anywhere—even on cellular when your laptop is closed. Your data still saves locally first so nothing gets lost offline.
+        </p>
+
+        <details class="tucked-away-box" style="margin-bottom:14px;" ${configured ? '' : 'open'}>
+          <summary>
+            <span>First-time setup guide (takes ~3 minutes, free forever)</span>
+            <span aria-hidden="true">&#9662;</span>
+          </summary>
+          <div class="tucked-away-body" style="flex-direction:column;">
+            <ol class="sync-guide-steps">
+              <li>Create a free account at <strong>supabase.com</strong> and click <strong>New Project</strong> (pick any name and a strong database password).</li>
+              <li>Once it's ready, open <strong>SQL Editor &rarr; New Query</strong>, paste the box below, and click <strong>Run</strong>. This creates one private table locked to your own login.</li>
+              <li>Open <strong>Settings &rarr; API Keys</strong> (in the left sidebar) and copy two values into the boxes below: your <strong>Project URL</strong> and your <strong>publishable key</strong> (starts with <code>sb_publishable_</code>; or on legacy keys, the <strong>anon public</strong> key). Never use a secret / service_role key!</li>
+              <li>Create your login email &amp; password below, then sign in with the same email/password on your phone!</li>
+            </ol>
+            <div style="margin-top:8px;width:100%;">
+              <pre class="sync-sql-box" id="supabaseSqlBox">${S.escapeHTML(CS.SUPABASE_SETUP_SQL)}</pre>
+              <button type="button" class="btn btn-blue-soft btn-sm" id="copySyncSqlBtn">Copy SQL Setup</button>
+            </div>
+          </div>
+        </details>
+
+        <div class="form-grid" style="margin-bottom:12px;">
+          <div class="field">
+            <label for="syncUrlInput">Supabase Project URL</label>
+            <input id="syncUrlInput" class="input" type="url" placeholder="https://yourproject.supabase.co" value="${S.escapeHTML(cfg.url)}" />
+          </div>
+          <div class="field">
+            <label for="syncAnonKeyInput">Publishable / Anon Public Key</label>
+            <input id="syncAnonKeyInput" class="input" type="text" placeholder="sb_publishable_... or eyJ..." value="${S.escapeHTML(cfg.anonKey)}" />
+          </div>
+        </div>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+          <button type="button" class="btn btn-primary btn-sm" id="saveSyncConfigBtn">Save Connection</button>
+          ${
+            configured
+              ? `<button type="button" class="btn btn-blue-soft btn-sm" id="copyPhoneSetupBtn">Copy Phone Setup Link</button>`
+              : `<button type="button" class="btn btn-soft btn-sm" id="pasteSetupCodeBtn">Paste Phone Setup Code</button>`
+          }
+          ${
+            configured
+              ? `<button type="button" class="btn btn-danger-soft btn-sm" id="disconnectSyncBtn">Disconnect</button>`
+              : ''
+          }
+        </div>
+
+        ${
+          signedIn
+            ? `
+              <div class="pack-field" style="background:var(--color-blue-wash);border-color:var(--color-blue);">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                  <div>
+                    <div style="font-weight:800;color:var(--color-brown-dark);">Signed in as ${S.escapeHTML(email)}</div>
+                    <div style="font-size:0.78rem;font-weight:700;color:var(--color-blue-deep);">
+                      Last cloud sync: ${cfg.lastSyncedAt ? new Date(cfg.lastSyncedAt).toLocaleString() : 'Not synced yet'}
+                    </div>
+                  </div>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button type="button" class="btn btn-primary btn-sm" id="syncPushNowBtn">Push to Cloud</button>
+                    <button type="button" class="btn btn-blue-soft btn-sm" id="syncPullNowBtn">Pull from Cloud</button>
+                    <button type="button" class="btn btn-soft btn-sm" id="syncSignOutBtn">Sign Out</button>
+                  </div>
+                </div>
+              </div>
+            `
+            : `
+              <div class="pack-field">
+                <div style="font-size:0.84rem;font-weight:800;color:var(--color-brown-dark);">
+                  ${configured ? 'Sign in (or create your account) to turn on automatic sync:' : 'Save your Project URL & anon key above first, then sign in here:'}
+                </div>
+                <div class="form-grid">
+                  <div class="field">
+                    <label for="syncEmailInput">Email</label>
+                    <input id="syncEmailInput" class="input" type="email" placeholder="you@example.com" autocomplete="email" />
+                  </div>
+                  <div class="field">
+                    <label for="syncPasswordInput">Password</label>
+                    <input id="syncPasswordInput" class="input" type="password" placeholder="At least 6 characters" autocomplete="current-password" />
+                  </div>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+                  <button type="button" class="btn btn-primary btn-sm" id="syncSignInBtn" ${configured ? '' : 'disabled'}>Sign In</button>
+                  <button type="button" class="btn btn-blue-soft btn-sm" id="syncSignUpBtn" ${configured ? '' : 'disabled'}>Create Account</button>
+                </div>
+              </div>
+            `
+        }
+      </section>
+    `;
+  }
+
+  function bindCloudSyncControls(mount) {
+    if (!window.CloudSync) return;
+    const CS = window.CloudSync;
+
+    const copySqlBtn = document.getElementById('copySyncSqlBtn');
+    if (copySqlBtn) {
+      copySqlBtn.addEventListener('click', async () => {
+        await S.copyText(CS.SUPABASE_SETUP_SQL);
+        showToast('SQL copied! Paste it into Supabase SQL Editor and click Run.');
+      });
+    }
+
+    const saveCfgBtn = document.getElementById('saveSyncConfigBtn');
+    if (saveCfgBtn) {
+      saveCfgBtn.addEventListener('click', () => {
+        const url = document.getElementById('syncUrlInput').value.trim().replace(/\/+$/, '');
+        const anonKey = document.getElementById('syncAnonKeyInput').value.trim();
+        if (!url || !anonKey) {
+          showToast('Enter both your Project URL and anon key.', { warn: true });
+          return;
+        }
+        if (!/^https?:\/\//i.test(url)) {
+          showToast('Project URL should start with https://', { warn: true });
+          return;
+        }
+        const cfg = CS.loadConfig();
+        cfg.url = url;
+        cfg.anonKey = anonKey;
+        CS.saveConfig(cfg);
+        CS.updateStatus('ready', 'Cloud set up — sign in');
+        showToast('Connection saved! Now sign in or create your account.');
+        renderSettingsView(mount);
+      });
+    }
+
+    const copyPhoneBtn = document.getElementById('copyPhoneSetupBtn');
+    if (copyPhoneBtn) {
+      copyPhoneBtn.addEventListener('click', async () => {
+        const code = CS.buildSetupCode();
+        const isHosted = /^https?:\/\//i.test(window.location.href);
+        const text = isHosted
+          ? `${window.location.origin}${window.location.pathname}#sync=${encodeURIComponent(code)}`
+          : code;
+        await S.copyText(text);
+        showToast(isHosted ? 'Phone Setup Link copied! Open it on your phone.' : 'Setup Code copied! Paste it in Settings on your phone.');
+      });
+    }
+
+    const pasteBtn = document.getElementById('pasteSetupCodeBtn');
+    if (pasteBtn) {
+      pasteBtn.addEventListener('click', () => {
+        const code = window.prompt('Paste the Setup Code copied from your laptop:');
+        if (!code) return;
+        try {
+          CS.applySetupCode(code);
+          showToast('Setup code loaded! Now sign in below.');
+          renderSettingsView(mount);
+        } catch (err) {
+          showToast(err.message || 'Could not read that setup code.', { warn: true });
+        }
+      });
+    }
+
+    const disconnectBtn = document.getElementById('disconnectSyncBtn');
+    if (disconnectBtn) {
+      disconnectBtn.addEventListener('click', () => {
+        if (!window.confirm('Disconnect Cloud Sync on this device? All your local data stays safely here.')) return;
+        CS.disconnect();
+        showToast('Cloud Sync disconnected. Data stays saved locally.');
+        renderSettingsView(mount);
+      });
+    }
+
+    const signInBtn = document.getElementById('syncSignInBtn');
+    if (signInBtn) {
+      signInBtn.addEventListener('click', async () => {
+        const email = document.getElementById('syncEmailInput').value.trim();
+        const pw = document.getElementById('syncPasswordInput').value;
+        if (!email || !pw) return showToast('Enter your email and password.', { warn: true });
+        try {
+          await CS.signIn(email, pw);
+          const pullRes = await CS.pullState();
+          if (pullRes.ok && pullRes.data) {
+            applyRemoteState(pullRes.data);
+            showToast('Signed in & synced latest data from cloud!');
+          } else if (pullRes.ok && pullRes.empty) {
+            await CS.pushState(appState);
+            showToast('Signed in & uploaded your current data to cloud!');
+          } else {
+            showToast('Signed in! Local data is safe.', { warn: Boolean(pullRes.error) });
+          }
+          renderAll();
+        } catch (err) {
+          showToast(err.message || 'Could not sign in.', { warn: true, duration: 4000 });
+        }
+      });
+    }
+
+    const signUpBtn = document.getElementById('syncSignUpBtn');
+    if (signUpBtn) {
+      signUpBtn.addEventListener('click', async () => {
+        const email = document.getElementById('syncEmailInput').value.trim();
+        const pw = document.getElementById('syncPasswordInput').value;
+        if (!email || pw.length < 6) {
+          return showToast('Use a valid email and a password of at least 6 characters.', { warn: true });
+        }
+        try {
+          const res = await CS.signUp(email, pw);
+          if (res.needsEmailConfirm) {
+            showToast('Check your email inbox to confirm your account, then sign in here!', { duration: 5000 });
+          } else {
+            await CS.pushState(appState);
+            showToast('Account created & your data is now backed up to cloud!');
+          }
+          renderAll();
+        } catch (err) {
+          showToast(err.message || 'Could not create account.', { warn: true, duration: 4000 });
+        }
+      });
+    }
+
+    const pushBtn = document.getElementById('syncPushNowBtn');
+    if (pushBtn) {
+      pushBtn.addEventListener('click', async () => {
+        const res = await CS.pushState(appState);
+        showToast(res.ok ? 'Pushed latest changes to cloud!' : (res.error || 'Could not push right now.'), { warn: !res.ok });
+        renderSettingsView(mount);
+      });
+    }
+
+    const pullBtn = document.getElementById('syncPullNowBtn');
+    if (pullBtn) {
+      pullBtn.addEventListener('click', async () => {
+        const res = await CS.pullState();
+        if (res.ok && res.data) {
+          applyRemoteState(res.data);
+          showToast('Pulled latest changes from cloud!');
+          renderAll();
+        } else if (res.ok && res.empty) {
+          showToast('Cloud row is empty right now — tap Push to Cloud first.');
+        } else {
+          showToast(res.error || 'Could not pull right now.', { warn: true });
+        }
+      });
+    }
+
+    const outBtn = document.getElementById('syncSignOutBtn');
+    if (outBtn) {
+      outBtn.addEventListener('click', () => {
+        CS.signOut();
+        showToast('Signed out. Local data remains safe in this browser.');
+        renderSettingsView(mount);
+      });
+    }
+  }
+
+  function applyRemoteState(remoteData) {
+    const normalized = S.normalizeState(remoteData);
+    Object.keys(appState).forEach((k) => delete appState[k]);
+    Object.assign(appState, normalized);
+    S.saveState(appState, { skipSync: true, preserveTimestamp: true });
+  }
+
+  function handleClearSamples() {
+    if (!window.confirm('Clear all clearly labeled sample items? Your own posts and notes will stay untouched.')) {
+      return;
+    }
+    S.clearSampleData(appState);
+    showToast(B.Brain.getMessage('sample_cleared'));
+    renderAll();
+  }
+
+  /* ---------- Navigation & Global Bindings ---------- */
+  function switchView(nextView) {
+    if (nextView === 'more-menu') {
+      openMobileMoreMenu();
+      return;
+    }
+    ui.view = nextView;
+    renderAll();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function bindGlobalEvents() {
+    document.querySelectorAll('[data-view]').forEach((btn) => {
+      if (btn.disabled) return;
+      btn.addEventListener('click', () => switchView(btn.dataset.view));
+    });
+
+    document.getElementById('quickCaptureTopBtn').addEventListener('click', openQuickCaptureModal);
+    document.getElementById('bannerClearSampleBtn').addEventListener('click', handleClearSamples);
+
+    document.getElementById('importBackupInput').addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const imported = S.parseBackupFileText(String(reader.result));
+          openImportConfirmModal(file.name, imported);
+        } catch (err) {
+          showToast(err.message || 'Could not import that backup file.', { warn: true, duration: 4000 });
+        } finally {
+          e.target.value = '';
+        }
+      };
+      reader.readAsText(file);
+    });
+  }
+
+  function openImportConfirmModal(filename, importedState) {
+    const modalRoot = document.getElementById('modalRoot');
+    const curSummary = `${appState.posts.length} posts, ${appState.collabs.length} collabs, ${appState.ideas.length} ideas, ${appState.broll.length} B-roll clips`;
+    const newSummary = `${importedState.posts.length} posts, ${importedState.collabs.length} collabs, ${importedState.ideas.length} ideas, ${importedState.broll.length} B-roll clips`;
+
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop" id="importConfirmBackdrop" role="dialog" aria-modal="true" aria-labelledby="importConfirmTitle">
+        <div class="modal-panel modal-panel-sm">
+          <div class="modal-header">
+            <h2 class="modal-title" id="importConfirmTitle">Replace Current Data?</h2>
+            <button type="button" class="btn-icon" id="closeImportConfirmBtn" aria-label="Cancel import">&times;</button>
+          </div>
+          <div class="modal-body">
+            <p style="margin:0;font-weight:700;color:var(--color-brown-dark);">
+              You selected <strong>${S.escapeHTML(filename)}</strong>. Importing will replace what is currently saved in this browser.
+            </p>
+            <div class="pack-field" style="gap:4px;">
+              <div style="font-size:0.84rem;font-weight:700;color:var(--color-brown-mid);">Currently saved: <strong>${S.escapeHTML(curSummary)}</strong></div>
+              <div style="font-size:0.84rem;font-weight:700;color:var(--color-blue-deep);">Inside backup file: <strong>${S.escapeHTML(newSummary)}</strong></div>
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;font-weight:800;font-size:0.9rem;cursor:pointer;">
+              <input type="checkbox" id="autoBackupBeforeImport" checked />
+              Download an automatic backup of my current data first
+            </label>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-soft" id="cancelImportConfirmBtn">Cancel</button>
+            <button type="button" class="btn btn-primary" id="confirmImportBtn">Import Backup</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const close = () => { modalRoot.innerHTML = ''; };
+    document.getElementById('closeImportConfirmBtn').addEventListener('click', close);
+    document.getElementById('cancelImportConfirmBtn').addEventListener('click', close);
+    document.getElementById('importConfirmBackdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'importConfirmBackdrop') close();
+    });
+    document.getElementById('confirmImportBtn').addEventListener('click', () => {
+      const shouldBackup = document.getElementById('autoBackupBeforeImport').checked;
+      if (shouldBackup) {
+        S.exportBackup(appState);
+      }
+      Object.keys(appState).forEach((k) => delete appState[k]);
+      Object.assign(appState, importedState);
+      S.saveState(appState);
+      close();
+      showToast(shouldBackup ? 'Current data backed up & new backup imported!' : 'Backup imported! Welcome back.');
+      renderAll();
+    });
+  }
+
+  // Boot!
+  bindGlobalEvents();
+  renderAll();
+
+  if (window.CloudSync) {
+    window.CloudSync.initAutoSync(appState, (remoteData) => {
+      applyRemoteState(remoteData);
+      showToast('Synced latest changes from cloud!');
+      renderAll();
+    }).then((info) => {
+      if (info && info.autoConfigured) {
+        showToast('Cloud connection loaded! Sign in inside Settings to sync.');
+      }
+      if (ui.view === 'settings') renderAll();
+    });
+
+    document.addEventListener('visibilitychange', async () => {
+      if (document.visibilityState !== 'visible') return;
+      if (!window.CloudSync.isSignedIn()) return;
+      const res = await window.CloudSync.pullState();
+      if (res.ok && res.data) {
+        const remoteMs = Date.parse(res.updatedAt || (res.data.meta && res.data.meta.lastSavedAt) || 0) || 0;
+        const localMs = Date.parse((appState.meta && appState.meta.lastSavedAt) || 0) || 0;
+        if (remoteMs > localMs + 1000) {
+          applyRemoteState(res.data);
+          showToast('Updated with your latest cloud edits!');
+          renderAll();
+        }
+      }
+    });
+  }
+})(window, document);
