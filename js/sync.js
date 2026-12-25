@@ -349,25 +349,102 @@ create policy "Own sync row delete" on public.creator_sync
 
     const mergedResult = S.mergeStates(appState, remoteNormalized);
     let backupSaved = false;
-    const shouldSaveBackup = Boolean(
-      (options.isFirstSignIn && (S.hasRealData(appState) || appState.posts.length > 0))
-      || (mergedResult.localChanged && S.hasRealData(appState))
+    let firstSignInBackupSaved = false;
+
+    const needsFirstSignInBackup = Boolean(
+      options.isFirstSignIn && (S.hasRealData(appState) || appState.posts.length > 0)
+    );
+    const needsMergeBackup = Boolean(
+      mergedResult.localChanged && S.hasRealData(appState)
     );
 
-    if (shouldSaveBackup && typeof S.savePreSyncBackup === 'function') {
-      const reason = options.isFirstSignIn
-        ? 'Automatic safety backup before signing in & merging with cloud'
-        : 'Automatic safety backup before merging cloud changes';
-      backupSaved = Boolean(S.savePreSyncBackup(appState, reason));
+    if (needsFirstSignInBackup && typeof S.saveFirstSignInBackup === 'function') {
+      const hadFirst = typeof S.getFirstSignInBackup === 'function' && Boolean(S.getFirstSignInBackup());
+      const firstRes = S.saveFirstSignInBackup(
+        appState,
+        'Automatic safety backup before first sign-in & cloud merge'
+      );
+      if (!firstRes || !firstRes.ok) {
+        const errMsg = (firstRes && firstRes.error) || 'Could not save your first sign-in safety backup. Sync paused so your local data stays untouched.';
+        updateStatus('error', 'Sync paused — storage full', errMsg);
+        return {
+          ok: false,
+          snapshotFailed: true,
+          quotaExceeded: Boolean(firstRes && firstRes.quotaExceeded),
+          error: errMsg,
+          localChanged: false,
+          remoteChanged: false,
+          backupSaved: false
+        };
+      }
+      firstSignInBackupSaved = !hadFirst;
+      backupSaved = true;
+
+      // If a first sign-in snapshot already existed from an earlier sign-in and this
+      // sign-in is about to merge cloud changes, also capture the rolling pre-merge slot.
+      if (hadFirst && needsMergeBackup && typeof S.savePreSyncBackup === 'function') {
+        const rollRes = S.savePreSyncBackup(appState, 'Automatic safety backup before signing in & merging cloud changes');
+        if (!rollRes || !rollRes.ok) {
+          const errMsg = (rollRes && rollRes.error) || 'Could not save your pre-merge safety backup. Sync paused so your local data stays untouched.';
+          updateStatus('error', 'Sync paused — storage full', errMsg);
+          return {
+            ok: false,
+            snapshotFailed: true,
+            quotaExceeded: Boolean(rollRes && rollRes.quotaExceeded),
+            error: errMsg,
+            localChanged: false,
+            remoteChanged: false,
+            backupSaved: false
+          };
+        }
+      }
+    } else if (needsMergeBackup && typeof S.savePreSyncBackup === 'function') {
+      const snapRes = S.savePreSyncBackup(appState, 'Automatic safety backup before merging cloud changes');
+      if (!snapRes || !snapRes.ok) {
+        const errMsg = (snapRes && snapRes.error) || 'Could not save a safety backup before merging. Sync paused so your local data stays untouched.';
+        updateStatus('error', 'Sync paused — storage full', errMsg);
+        return {
+          ok: false,
+          snapshotFailed: true,
+          quotaExceeded: Boolean(snapRes && snapRes.quotaExceeded),
+          error: errMsg,
+          localChanged: false,
+          remoteChanged: false,
+          backupSaved: false
+        };
+      }
+      backupSaved = true;
     }
 
     if (mergedResult.localChanged) {
+      let appliedOk = true;
       if (applyFn) {
-        applyFn(mergedResult.state, mergedResult);
+        const ret = applyFn(mergedResult.state, mergedResult);
+        if (ret === false) appliedOk = false;
       } else {
+        const prevBackup = JSON.parse(JSON.stringify(appState));
         Object.keys(appState).forEach((k) => delete appState[k]);
         Object.assign(appState, mergedResult.state);
-        S.saveState(appState, { skipSync: true, preserveTimestamp: true, fromSync: true });
+        const savedOk = S.saveState(appState, { skipSync: true, preserveTimestamp: true, fromSync: true });
+        if (!savedOk) {
+          Object.keys(appState).forEach((k) => delete appState[k]);
+          Object.assign(appState, prevBackup);
+          appliedOk = false;
+        }
+      }
+      if (!appliedOk) {
+        const lastErr = typeof S.getLastStorageError === 'function' ? S.getLastStorageError() : null;
+        const errMsg = (lastErr && lastErr.message) || 'Browser storage is full — merged changes could not be saved locally.';
+        updateStatus('error', 'Sync paused — storage full', errMsg);
+        return {
+          ok: false,
+          storageFailed: true,
+          quotaExceeded: Boolean(lastErr && lastErr.quotaExceeded),
+          error: errMsg,
+          localChanged: false,
+          remoteChanged: false,
+          backupSaved
+        };
       }
     }
 
@@ -378,6 +455,7 @@ create policy "Own sync row delete" on public.creator_sync
           localChanged: mergedResult.localChanged,
           remoteChanged: false,
           backupSaved,
+          firstSignInBackupSaved,
           summary: mergedResult.summary
         }, pushRes);
       }
@@ -387,6 +465,7 @@ create policy "Own sync row delete" on public.creator_sync
         localChanged: mergedResult.localChanged,
         remoteChanged: true,
         backupSaved,
+        firstSignInBackupSaved,
         summary: mergedResult.summary
       };
     }
@@ -398,6 +477,7 @@ create policy "Own sync row delete" on public.creator_sync
       localChanged: mergedResult.localChanged,
       remoteChanged: false,
       backupSaved,
+      firstSignInBackupSaved,
       summary: mergedResult.summary
     };
   }

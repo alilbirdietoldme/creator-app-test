@@ -9,10 +9,12 @@
 
   const STORAGE_KEY = 'creator_command_center_v1';
   const PRESYNC_BACKUP_KEY = 'creator_command_center_presync_backup_v1';
+  const FIRST_SIGNIN_BACKUP_KEY = 'creator_command_center_first_signin_backup_v1';
   const COLLECTION_KEYS = ['posts', 'todayTasks', 'ideas', 'collabs', 'broll', 'boards'];
   const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 
   let lastPersistedSnapshot = null;
+  let lastStorageError = null;
 
   const DEFAULT_STATUSES = [
     'Idea',
@@ -265,7 +267,7 @@
     if (!state || typeof state !== 'object') return false;
     for (let i = 0; i < COLLECTION_KEYS.length; i += 1) {
       const list = Array.isArray(state[COLLECTION_KEYS[i]]) ? state[COLLECTION_KEYS[i]] : [];
-      if (list.some((item) => item && !item.isSample)) {
+      if (list.some((item) => item && (!item.isSample || parseTs(item.updatedAt) > 0))) {
         return true;
       }
     }
@@ -309,10 +311,8 @@
 
         const oldItem = prevMap[item.id];
         if (!oldItem) {
-          if (!item.isSample && !item.updatedAt) {
-            item.updatedAt = nowIso;
-          } else if (!item.isSample) {
-            item.updatedAt = nowIso;
+          if (!item.isSample) {
+            item.updatedAt = item.updatedAt || nowIso;
           }
           if (deletedItems[col] && deletedItems[col][item.id]) {
             delete deletedItems[col][item.id];
@@ -346,13 +346,15 @@
     }
   }
 
-  function itemEffectiveTs(item, stateFallbackIso) {
+  function itemEffectiveTs(item) {
     if (!item) return 0;
     const ownTs = parseTs(item.updatedAt);
     if (ownTs > 0) return ownTs;
     // Untouched sample items should never beat real cloud edits or deletes.
     if (item.isSample) return 0;
-    return parseTs(item.createdAt) || parseTs(stateFallbackIso) || 1;
+    // Legacy unstamped items must NOT inherit device lastSavedAt (which would
+    // make every unstamped item look newly edited when another item changes).
+    return parseTs(item.createdAt) || 1;
   }
 
   function stateContentSignature(state) {
@@ -440,8 +442,6 @@
         if (!colDel[id]) colDel[id] = remoteDel[id];
       });
 
-      const localFallback = local.meta && local.meta.lastSavedAt;
-      const remoteFallback = remote.meta && remote.meta.lastSavedAt;
       const outArr = [];
 
       order.forEach((id) => {
@@ -453,8 +453,8 @@
         let winner = null;
         let winMs = 0;
         if (L && R) {
-          const lMs = itemEffectiveTs(L, localFallback);
-          const rMs = itemEffectiveTs(R, remoteFallback);
+          const lMs = itemEffectiveTs(L);
+          const rMs = itemEffectiveTs(R);
           if (lMs > rMs) {
             winner = L;
             winMs = lMs;
@@ -468,15 +468,16 @@
           }
         } else if (L) {
           winner = L;
-          winMs = itemEffectiveTs(L, localFallback);
+          winMs = itemEffectiveTs(L);
         } else if (R) {
           winner = R;
-          winMs = itemEffectiveTs(R, remoteFallback);
+          winMs = itemEffectiveTs(R);
         }
 
         if (!winner) return;
 
-        // If sample data was cleared on either device, drop untouched sample items.
+        // If sample data was cleared on either device, drop untouched/older sample items.
+        // Restored samples carry an updatedAt newer than sampleClearedAt, so they survive.
         if (winner.isSample && sampleClearedMs > 0 && winMs <= sampleClearedMs) {
           return;
         }
@@ -500,34 +501,35 @@
       }
     });
 
-    // Settings merge: pick whichever was updated more recently (customized beats default).
+    // Settings merge: pick whichever was updated more recently (customized beats default,
+    // without using device lastSavedAt so editing a post doesn't overwrite newer settings).
     const defaultSettingsSig = canonicalize(getDefaultSettings());
     const localSettingsTs = parseTs(local.meta && local.meta.settingsUpdatedAt)
-      || (canonicalize(local.settings) !== defaultSettingsSig ? (parseTs(local.meta && local.meta.lastSavedAt) || 1) : 0);
+      || (canonicalize(local.settings) !== defaultSettingsSig ? 1 : 0);
     const remoteSettingsTs = parseTs(remote.meta && remote.meta.settingsUpdatedAt)
-      || (canonicalize(remote.settings) !== defaultSettingsSig ? (parseTs(remote.meta && remote.meta.lastSavedAt) || 1) : 0);
+      || (canonicalize(remote.settings) !== defaultSettingsSig ? 1 : 0);
 
     if (localSettingsTs > remoteSettingsTs) {
       merged.settings = local.settings;
-      merged.meta.settingsUpdatedAt = (local.meta && local.meta.settingsUpdatedAt) || (local.meta && local.meta.lastSavedAt) || null;
+      merged.meta.settingsUpdatedAt = (local.meta && local.meta.settingsUpdatedAt) || null;
     } else {
       merged.settings = remote.settings;
-      merged.meta.settingsUpdatedAt = (remote.meta && remote.meta.settingsUpdatedAt) || (remote.meta && remote.meta.lastSavedAt) || null;
+      merged.meta.settingsUpdatedAt = (remote.meta && remote.meta.settingsUpdatedAt) || null;
     }
 
     // Weekly rhythm merge.
     const defaultRhythmSig = canonicalize({ postsPerDay: 1 });
     const localRhythmTs = parseTs(local.meta && local.meta.weeklyRhythmUpdatedAt)
-      || (canonicalize(local.weeklyRhythm) !== defaultRhythmSig ? (parseTs(local.meta && local.meta.lastSavedAt) || 1) : 0);
+      || (canonicalize(local.weeklyRhythm) !== defaultRhythmSig ? 1 : 0);
     const remoteRhythmTs = parseTs(remote.meta && remote.meta.weeklyRhythmUpdatedAt)
-      || (canonicalize(remote.weeklyRhythm) !== defaultRhythmSig ? (parseTs(remote.meta && remote.meta.lastSavedAt) || 1) : 0);
+      || (canonicalize(remote.weeklyRhythm) !== defaultRhythmSig ? 1 : 0);
 
     if (localRhythmTs > remoteRhythmTs) {
       merged.weeklyRhythm = local.weeklyRhythm;
-      merged.meta.weeklyRhythmUpdatedAt = (local.meta && local.meta.weeklyRhythmUpdatedAt) || (local.meta && local.meta.lastSavedAt) || null;
+      merged.meta.weeklyRhythmUpdatedAt = (local.meta && local.meta.weeklyRhythmUpdatedAt) || null;
     } else {
       merged.weeklyRhythm = remote.weeklyRhythm;
-      merged.meta.weeklyRhythmUpdatedAt = (remote.meta && remote.meta.weeklyRhythmUpdatedAt) || (remote.meta && remote.meta.lastSavedAt) || null;
+      merged.meta.weeklyRhythmUpdatedAt = (remote.meta && remote.meta.weeklyRhythmUpdatedAt) || null;
     }
 
     merged.meta.seededPhase1 = Boolean((local.meta && local.meta.seededPhase1) || (remote.meta && remote.meta.seededPhase1));
@@ -552,6 +554,48 @@
         addedToRemote: mergedAddedToRemote
       }
     };
+  }
+
+  function isQuotaError(err) {
+    if (!err) return false;
+    const name = String(err.name || '');
+    const msg = String(err.message || '');
+    return (
+      name === 'QuotaExceededError'
+      || name === 'NS_ERROR_DOM_QUOTA_REACHED'
+      || err.code === 22
+      || err.code === 1014
+      || /quota/i.test(msg)
+    );
+  }
+
+  function buildStorageErrorMessage(err, context) {
+    if (isQuotaError(err)) {
+      return `${context || 'Could not save'}: browser storage is full. Download a JSON backup in Settings and remove large Inspo images to free up space.`;
+    }
+    return `${context || 'Could not save'}: ${(err && err.message) || 'local browser storage is unavailable.'}`;
+  }
+
+  function notifyStorageError(message, quotaExceeded) {
+    lastStorageError = {
+      at: new Date().toISOString(),
+      quotaExceeded: Boolean(quotaExceeded),
+      message
+    };
+    const dot = document.querySelector('#localSaveNote .save-dot');
+    const txt = document.querySelector('#localSaveNote span:last-child');
+    if (txt) txt.textContent = quotaExceeded ? 'Storage full — backup needed' : 'Save failed';
+    if (dot) {
+      dot.classList.remove('status-dot-syncing', 'status-dot-synced');
+      dot.classList.add('status-dot-error');
+    }
+    if (window.CreatorApp && typeof window.CreatorApp.toast === 'function') {
+      window.CreatorApp.toast(message, { warn: true, duration: 7000 });
+    }
+  }
+
+  function getLastStorageError() {
+    return lastStorageError ? Object.assign({}, lastStorageError) : null;
   }
 
   function loadState() {
@@ -587,6 +631,7 @@
 
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       lastPersistedSnapshot = deepClone(state);
+      lastStorageError = null;
       pulseSaveIndicator();
       if ((!opts || !opts.skipSync) && window.CloudSync && typeof window.CloudSync.schedulePush === 'function') {
         window.CloudSync.schedulePush(state);
@@ -594,28 +639,47 @@
       return true;
     } catch (err) {
       console.warn('Could not save state:', err);
+      const quota = isQuotaError(err);
+      const msg = buildStorageErrorMessage(err, 'Could not save your changes');
+      notifyStorageError(msg, quota);
       return false;
     }
   }
 
-  function savePreSyncBackup(state, reason) {
+  function saveSnapshotToKey(key, state, reason, opts) {
+    const options = opts || {};
+    const snapshot = {
+      savedAt: new Date().toISOString(),
+      reason: reason || 'Before cloud sync',
+      data: deepClone(state)
+    };
+    const serialized = JSON.stringify(snapshot);
     try {
-      const snapshot = {
-        savedAt: new Date().toISOString(),
-        reason: reason || 'Before cloud sync',
-        data: deepClone(state)
-      };
-      window.localStorage.setItem(PRESYNC_BACKUP_KEY, JSON.stringify(snapshot));
-      return snapshot;
+      window.localStorage.setItem(key, serialized);
+      return { ok: true, snapshot };
     } catch (err) {
-      console.warn('Could not save pre-sync safety snapshot:', err);
-      return null;
+      // For the rolling pre-merge slot only, clear the old rolling copy and retry once
+      // so replacing it doesn't require double space. Never touch the first sign-in slot.
+      if (options.allowEvictSelf && isQuotaError(err)) {
+        try {
+          window.localStorage.removeItem(key);
+          window.localStorage.setItem(key, serialized);
+          return { ok: true, snapshot };
+        } catch (retryErr) {
+          err = retryErr;
+        }
+      }
+      console.warn('Could not save safety snapshot:', err);
+      const quota = isQuotaError(err);
+      const msg = buildStorageErrorMessage(err, 'Sync paused because a safety backup could not be saved');
+      notifyStorageError(msg, quota);
+      return { ok: false, quotaExceeded: quota, error: msg };
     }
   }
 
-  function getPreSyncBackup() {
+  function readSnapshotFromKey(key) {
     try {
-      const raw = window.localStorage.getItem(PRESYNC_BACKUP_KEY);
+      const raw = window.localStorage.getItem(key);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       if (!parsed || !parsed.data || typeof parsed.data !== 'object') return null;
@@ -623,6 +687,49 @@
     } catch (_err) {
       return null;
     }
+  }
+
+  function saveFirstSignInBackup(state, reason) {
+    const existing = readSnapshotFromKey(FIRST_SIGNIN_BACKUP_KEY);
+    if (existing) {
+      return { ok: true, snapshot: existing, preservedExisting: true };
+    }
+    return saveSnapshotToKey(
+      FIRST_SIGNIN_BACKUP_KEY,
+      state,
+      reason || 'Safety backup before first sign-in on this device',
+      { allowEvictSelf: false }
+    );
+  }
+
+  function getFirstSignInBackup() {
+    return readSnapshotFromKey(FIRST_SIGNIN_BACKUP_KEY);
+  }
+
+  function clearFirstSignInBackup() {
+    try {
+      window.localStorage.removeItem(FIRST_SIGNIN_BACKUP_KEY);
+    } catch (_err) {}
+  }
+
+  function exportFirstSignInBackup() {
+    const snap = getFirstSignInBackup();
+    if (!snap || !snap.data) return false;
+    exportBackup(snap.data);
+    return true;
+  }
+
+  function savePreSyncBackup(state, reason) {
+    return saveSnapshotToKey(
+      PRESYNC_BACKUP_KEY,
+      state,
+      reason || 'Safety backup before merging cloud changes',
+      { allowEvictSelf: true }
+    );
+  }
+
+  function getPreSyncBackup() {
+    return readSnapshotFromKey(PRESYNC_BACKUP_KEY);
   }
 
   function clearPreSyncBackup() {
@@ -728,6 +835,7 @@
   window.Storage = {
     STORAGE_KEY,
     PRESYNC_BACKUP_KEY,
+    FIRST_SIGNIN_BACKUP_KEY,
     COLLECTION_KEYS,
     DEFAULT_COLORS,
     DEFAULT_STATUSES,
@@ -736,8 +844,13 @@
     normalizeState,
     hasRealData,
     mergeStates,
+    getLastStorageError,
     loadState,
     saveState,
+    saveFirstSignInBackup,
+    getFirstSignInBackup,
+    clearFirstSignInBackup,
+    exportFirstSignInBackup,
     savePreSyncBackup,
     getPreSyncBackup,
     clearPreSyncBackup,

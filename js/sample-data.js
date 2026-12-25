@@ -487,12 +487,16 @@
 
   function restorePhase1Samples(state) {
     const todayISO = window.Storage.toISODate(new Date());
+    const nowIso = new Date().toISOString();
     const del = (state.meta && state.meta.deletedItems) || {};
     const mergeById = (col, arr, items) => {
       const existing = new Set(arr.map((x) => x.id));
       items.forEach((item) => {
         if (del[col] && del[col][item.id]) delete del[col][item.id];
-        if (!existing.has(item.id)) arr.push(item);
+        if (!existing.has(item.id)) {
+          item.updatedAt = nowIso;
+          arr.push(item);
+        }
       });
     };
 
