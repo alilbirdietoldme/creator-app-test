@@ -209,22 +209,77 @@
     return { mood: 'happy', text: pick(PREWRITTEN_LINES.today_ready), event: 'today_ready' };
   }
 
+  const BIRDIE_PREF_KEY = 'creator_birdie_ai_enabled_v1';
+
+  function isAIEnabled() {
+    try {
+      return window.localStorage.getItem(BIRDIE_PREF_KEY) === 'true';
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  function setAIEnabled(enabled) {
+    try {
+      window.localStorage.setItem(BIRDIE_PREF_KEY, enabled ? 'true' : 'false');
+    } catch (_e) {}
+    BirdieBrain.mode = enabled ? 'ai' : 'prewritten';
+  }
+
+  function isAIReady() {
+    return Boolean(isAIEnabled() && window.CloudSync && window.CloudSync.isSignedIn());
+  }
+
   const BirdieBrain = {
-    mode: 'prewritten', // Clearly NOT AI until a real adapter is wired
+    mode: isAIEnabled() ? 'ai' : 'prewritten',
     catchphrase: "Wings out. Let's fly.",
     adapter: null,
 
     /**
-     * Future AI agent plug-in hook.
+     * Future/custom AI agent plug-in hook.
      */
     setAdapter(fn) {
       this.adapter = typeof fn === 'function' ? fn : null;
-      this.mode = this.adapter ? 'custom-adapter' : 'prewritten';
+      this.mode = this.adapter ? 'custom-adapter' : (isAIEnabled() ? 'ai' : 'prewritten');
     },
+
+    isAIEnabled,
+    setAIEnabled,
+    isAIReady,
 
     getMessage(event, _context) {
       const pool = PREWRITTEN_LINES[event] || PREWRITTEN_LINES.today_ready;
       return pick(pool);
+    },
+
+    async callAI(payload) {
+      if (this.adapter) {
+        return await this.adapter(payload.mode || 'chat', payload);
+      }
+      if (!window.CloudSync || typeof window.CloudSync.invokeBirdieAI !== 'function') {
+        throw new Error('Cloud Sync module is not loaded.');
+      }
+      return await window.CloudSync.invokeBirdieAI(payload);
+    },
+
+    async draftPack(post, brandName, prompt) {
+      return await this.callAI({ mode: 'draft_pack', post, brandName, prompt });
+    },
+
+    async draftField(fieldKey, fieldLabel, currentValue, post, brandName, prompt) {
+      return await this.callAI({
+        mode: 'draft_field',
+        fieldKey,
+        fieldLabel,
+        currentValue,
+        post,
+        brandName,
+        prompt
+      });
+    },
+
+    async chat(prompt, brandName, pillars) {
+      return await this.callAI({ mode: 'chat', prompt, brandName, pillars });
     },
 
     async ask(event, context) {
@@ -237,9 +292,9 @@
     getContextualTodayMessage,
 
     getLabel() {
-      return this.mode === 'prewritten'
-        ? 'Birdie • Prewritten helper (not AI yet)'
-        : 'Birdie';
+      if (isAIReady()) return 'Birdie • AI Helper Ready (Gemini)';
+      if (isAIEnabled()) return 'Birdie • Sign in to wake AI';
+      return 'Birdie • Prewritten helper (AI ready in Settings)';
     },
 
     listTriggers() {

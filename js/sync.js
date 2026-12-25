@@ -528,6 +528,32 @@ create policy "Own creator media delete" on storage.objects
     return { ok: true };
   }
 
+  async function invokeBirdieAI(payload) {
+    if (!navigator.onLine) {
+      throw new Error('You appear to be offline. Reconnect to ask Birdie AI!');
+    }
+    const cfg = await ensureFreshSession();
+    if (!cfg) {
+      throw new Error('Sign in to Cloud Sync in Settings first so Birdie AI can stay private to your account.');
+    }
+
+    const url = `${cfg.url}/functions/v1/birdie-ai`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: baseHeaders(cfg, cfg.session.access_token),
+      body: JSON.stringify(payload || {})
+    });
+
+    const data = await parseJsonSafe(res);
+    if (res.status === 404) {
+      throw new Error('The birdie-ai function is not deployed in Supabase yet. Open Settings → Birdie AI to finish the 2-minute setup!');
+    }
+    if (!res.ok || (data && data.error)) {
+      throw new Error((data && (data.error || data.message)) || `Birdie AI error (${res.status}).`);
+    }
+    return data;
+  }
+
   window.CloudSync = {
     STORAGE_BUCKET,
     SUPABASE_SETUP_SQL,
@@ -548,6 +574,7 @@ create policy "Own creator media delete" on storage.objects
     uploadMediaFile,
     getSignedMediaUrl,
     deleteMediaFile,
+    invokeBirdieAI,
     buildSetupCode,
     applySetupCode,
     initAutoSync
