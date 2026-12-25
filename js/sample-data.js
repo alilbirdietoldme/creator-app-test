@@ -463,7 +463,7 @@
       state.todayTasks = buildSampleTodayTasks();
     }
     state.meta.seededPhase1 = true;
-    window.Storage.saveState(state);
+    window.Storage.saveState(state, { isSampleSeed: true, skipSync: true });
     return true;
   }
 
@@ -481,24 +481,27 @@
       state.broll = buildSampleBroll();
     }
     state.meta.seededPhase2 = true;
-    window.Storage.saveState(state);
+    window.Storage.saveState(state, { isSampleSeed: true, skipSync: true });
     return true;
   }
 
   function restorePhase1Samples(state) {
     const todayISO = window.Storage.toISODate(new Date());
-    const mergeById = (arr, items) => {
+    const del = (state.meta && state.meta.deletedItems) || {};
+    const mergeById = (col, arr, items) => {
       const existing = new Set(arr.map((x) => x.id));
       items.forEach((item) => {
+        if (del[col] && del[col][item.id]) delete del[col][item.id];
         if (!existing.has(item.id)) arr.push(item);
       });
     };
 
-    mergeById(state.posts, buildSamplePosts(todayISO));
-    mergeById(state.todayTasks, buildSampleTodayTasks());
-    mergeById(state.collabs, buildSampleCollabs(todayISO));
-    mergeById(state.ideas, buildSampleIdeas());
-    mergeById(state.broll, buildSampleBroll());
+    if (state.meta) state.meta.sampleClearedAt = null;
+    mergeById('posts', state.posts, buildSamplePosts(todayISO));
+    mergeById('todayTasks', state.todayTasks, buildSampleTodayTasks());
+    mergeById('collabs', state.collabs, buildSampleCollabs(todayISO));
+    mergeById('ideas', state.ideas, buildSampleIdeas());
+    mergeById('broll', state.broll, buildSampleBroll());
     state.meta.seededPhase1 = true;
     state.meta.seededPhase2 = true;
     window.Storage.saveState(state);

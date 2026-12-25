@@ -2480,8 +2480,7 @@
                     </div>
                   </div>
                   <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                    <button type="button" class="btn btn-primary btn-sm" id="syncPushNowBtn">Push to Cloud</button>
-                    <button type="button" class="btn btn-blue-soft btn-sm" id="syncPullNowBtn">Pull from Cloud</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="syncNowBtn">Sync Now (Safe Merge)</button>
                     <button type="button" class="btn btn-soft btn-sm" id="syncSignOutBtn">Sign Out</button>
                   </div>
                 </div>
@@ -2509,6 +2508,27 @@
               </div>
             `
         }
+        ${(() => {
+          const snap = typeof S.getPreSyncBackup === 'function' ? S.getPreSyncBackup() : null;
+          if (!snap) return '';
+          const snapWhen = snap.savedAt ? new Date(snap.savedAt).toLocaleString() : 'recently';
+          return `
+            <div class="pack-field" style="margin-top:10px;background:var(--color-cream);border-color:var(--color-tan);">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                <div>
+                  <div style="font-weight:800;font-size:0.85rem;color:var(--color-brown-dark);">Safety Snapshot Saved</div>
+                  <div style="font-size:0.78rem;font-weight:600;color:var(--color-brown-mid);">
+                    ${S.escapeHTML(snap.reason || 'Before cloud sync')} (${S.escapeHTML(snapWhen)})
+                  </div>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-blue-soft btn-sm" id="downloadPreSyncBackupBtn">Download Snapshot</button>
+                  <button type="button" class="btn btn-soft btn-sm" id="restorePreSyncBackupBtn">Restore Snapshot</button>
+                </div>
+              </div>
+            </div>
+          `;
+        })()}
       </section>
     `;
   }
@@ -2602,15 +2622,15 @@
         if (!email || !pw) return showToast('Enter your email and password.', { warn: true });
         try {
           await CS.signIn(email, pw);
-          const pullRes = await CS.pullState();
-          if (pullRes.ok && pullRes.data) {
-            applyRemoteState(pullRes.data);
-            showToast('Signed in & synced latest data from cloud!');
-          } else if (pullRes.ok && pullRes.empty) {
-            await CS.pushState(appState);
+          const syncRes = await CS.syncNow(appState, applyRemoteState, { isFirstSignIn: true });
+          if (syncRes.ok && syncRes.emptyRemote) {
             showToast('Signed in & uploaded your current data to cloud!');
+          } else if (syncRes.ok && syncRes.backupSaved) {
+            showToast('Signed in & safely merged with cloud! A local safety backup was saved first.');
+          } else if (syncRes.ok) {
+            showToast('Signed in & synced latest data from cloud!');
           } else {
-            showToast('Signed in! Local data is safe.', { warn: Boolean(pullRes.error) });
+            showToast('Signed in! Local data is safe.', { warn: Boolean(syncRes.error) });
           }
           renderAll();
         } catch (err) {
@@ -2632,7 +2652,7 @@
           if (res.needsEmailConfirm) {
             showToast('Check your email inbox to confirm your account, then sign in here!', { duration: 5000 });
           } else {
-            await CS.pushState(appState);
+            await CS.syncNow(appState, applyRemoteState, { isFirstSignIn: true });
             showToast('Account created & your data is now backed up to cloud!');
           }
           renderAll();
@@ -2642,28 +2662,48 @@
       });
     }
 
-    const pushBtn = document.getElementById('syncPushNowBtn');
-    if (pushBtn) {
-      pushBtn.addEventListener('click', async () => {
-        const res = await CS.pushState(appState);
-        showToast(res.ok ? 'Pushed latest changes to cloud!' : (res.error || 'Could not push right now.'), { warn: !res.ok });
-        renderSettingsView(mount);
+    const syncNowBtn = document.getElementById('syncNowBtn');
+    if (syncNowBtn) {
+      syncNowBtn.addEventListener('click', async () => {
+        const res = await CS.syncNow(appState, applyRemoteState, { reason: 'manual' });
+        if (res.ok) {
+          if (res.localChanged && res.remoteChanged) {
+            showToast('Merged changes from both this device and the cloud!');
+          } else if (res.localChanged) {
+            showToast('Pulled & merged latest changes from cloud!');
+          } else if (res.remoteChanged) {
+            showToast('Synced your latest edits to cloud!');
+          } else {
+            showToast('Already up to date with cloud!');
+          }
+          renderAll();
+        } else {
+          showToast(res.error || 'Could not sync right now — your data stays saved locally.', { warn: true });
+          renderSettingsView(mount);
+        }
       });
     }
 
-    const pullBtn = document.getElementById('syncPullNowBtn');
-    if (pullBtn) {
-      pullBtn.addEventListener('click', async () => {
-        const res = await CS.pullState();
-        if (res.ok && res.data) {
-          applyRemoteState(res.data);
-          showToast('Pulled latest changes from cloud!');
-          renderAll();
-        } else if (res.ok && res.empty) {
-          showToast('Cloud row is empty right now — tap Push to Cloud first.');
+    const downloadSnapBtn = document.getElementById('downloadPreSyncBackupBtn');
+    if (downloadSnapBtn) {
+      downloadSnapBtn.addEventListener('click', () => {
+        if (S.exportPreSyncBackup()) {
+          showToast('Pre-sync safety snapshot downloaded!');
         } else {
-          showToast(res.error || 'Could not pull right now.', { warn: true });
+          showToast('No safety snapshot available right now.', { warn: true });
         }
+      });
+    }
+
+    const restoreSnapBtn = document.getElementById('restorePreSyncBackupBtn');
+    if (restoreSnapBtn) {
+      restoreSnapBtn.addEventListener('click', () => {
+        const snap = S.getPreSyncBackup();
+        if (!snap || !snap.data) {
+          showToast('No safety snapshot available right now.', { warn: true });
+          return;
+        }
+        openImportConfirmModal('Pre-Sync Safety Snapshot', S.normalizeState(snap.data));
       });
     }
 
@@ -2681,7 +2721,7 @@
     const normalized = S.normalizeState(remoteData);
     Object.keys(appState).forEach((k) => delete appState[k]);
     Object.assign(appState, normalized);
-    S.saveState(appState, { skipSync: true, preserveTimestamp: true });
+    S.saveState(appState, { skipSync: true, preserveTimestamp: true, fromSync: true });
   }
 
   function handleClearSamples() {
@@ -2803,16 +2843,11 @@
     document.addEventListener('visibilitychange', async () => {
       if (document.visibilityState !== 'visible') return;
       if (!window.CloudSync.isSignedIn()) return;
-      const res = await window.CloudSync.pullState();
-      if (res.ok && res.data) {
-        const remoteMs = Date.parse(res.updatedAt || (res.data.meta && res.data.meta.lastSavedAt) || 0) || 0;
-        const localMs = Date.parse((appState.meta && appState.meta.lastSavedAt) || 0) || 0;
-        if (remoteMs > localMs + 1000) {
-          applyRemoteState(res.data);
-          showToast('Updated with your latest cloud edits!');
-          renderAll();
-        }
-      }
+      await window.CloudSync.syncNow(appState, (mergedData) => {
+        applyRemoteState(mergedData);
+        showToast('Merged your latest cloud edits!');
+        renderAll();
+      }, { reason: 'focus' });
     });
   }
 })(window, document);
