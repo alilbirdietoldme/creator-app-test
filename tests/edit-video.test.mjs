@@ -645,7 +645,455 @@ async function runTests() {
     console.log('PASS 10: Guardrails verified (no new nav items, zero green, zero AI/network calls)');
   }
 
-  console.log('\nALL 10 EDIT A VIDEO TESTS PASSED!');
+  // Lightweight zero-dependency DOM harness to run EditVideo.openModal() end-to-end in Node
+  function createModalHarness(opts = {}) {
+    const ls = new Map();
+    const toasts = [];
+    let failSetItem = Boolean(opts.failSetItem);
+    let failRemoveItem = Boolean(opts.failRemoveItem);
+    let confirmResult = true;
+
+    const decodeEntities = (s) => String(s || '')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&amp;/g, '&');
+
+    const localStorage = {
+      getItem: (k) => (ls.has(k) ? ls.get(k) : null),
+      setItem: (k, v) => {
+        if (failSetItem) {
+          const err = new Error('QuotaExceededError: simulated storage full');
+          err.name = 'QuotaExceededError';
+          err.code = 22;
+          throw err;
+        }
+        ls.set(k, String(v));
+      },
+      removeItem: (k) => {
+        if (failRemoveItem) {
+          throw new Error('SecurityError: storage unavailable');
+        }
+        ls.delete(k);
+      }
+    };
+
+    const docState = {
+      activeElement: null,
+      elements: [],
+      byId: new Map()
+    };
+
+    const makeElement = (tag, attrs, innerText) => {
+      const listeners = new Map();
+      const classes = new Set((attrs.class || '').split(/\s+/).filter(Boolean));
+      const dataset = {};
+      Object.keys(attrs).forEach((k) => {
+        if (k.startsWith('data-')) {
+          const camel = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+          dataset[camel] = attrs[k];
+        }
+      });
+
+      const el = {
+        tagName: tag.toUpperCase(),
+        id: attrs.id || '',
+        attrs,
+        dataset,
+        value: tag === 'textarea' ? decodeEntities(innerText) : decodeEntities(attrs.value || ''),
+        textContent: decodeEntities(innerText || ''),
+        scrollTop: 0,
+        isConnected: true,
+        classList: {
+          add: (c) => classes.add(c),
+          remove: (c) => classes.delete(c),
+          contains: (c) => classes.has(c),
+          toggle: (c, force) => {
+            const on = force === undefined ? !classes.has(c) : Boolean(force);
+            if (on) classes.add(c);
+            else classes.delete(c);
+            return on;
+          }
+        },
+        getAttribute: (name) => (Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null),
+        addEventListener: (evt, fn) => {
+          if (!listeners.has(evt)) listeners.set(evt, []);
+          listeners.get(evt).push(fn);
+        },
+        dispatchEvent: (evt) => {
+          const list = listeners.get(evt.type) || [];
+          list.forEach((fn) => fn(evt));
+        },
+        click: () => {
+          docState.activeElement = el;
+          const list = listeners.get('click') || [];
+          list.forEach((fn) => fn({ target: el, currentTarget: el, preventDefault: () => {} }));
+        },
+        focus: () => {
+          docState.activeElement = el;
+        },
+        remove: () => {
+          el.isConnected = false;
+          if (el.id) docState.byId.delete(el.id);
+          const idx = docState.elements.indexOf(el);
+          if (idx !== -1) docState.elements.splice(idx, 1);
+        }
+      };
+
+      Object.defineProperty(el, 'innerHTML', {
+        get: () => el._innerHTML || '',
+        set: (html) => {
+          el._innerHTML = String(html || '');
+          // Re-parse any child button/span inserted dynamically (e.g. #evFinishHeadAction)
+          parseFragment(el._innerHTML, false);
+        }
+      });
+
+      return el;
+    };
+
+    function parseAttrs(attrStr) {
+      const attrs = {};
+      const re = /([a-zA-Z0-9_-]+)\s*=\s*"([^"]*)"/g;
+      let m;
+      while ((m = re.exec(attrStr)) !== null) {
+        attrs[m[1]] = decodeEntities(m[2]);
+      }
+      return attrs;
+    }
+
+    function parseFragment(html, replaceAll) {
+      if (replaceAll) {
+        docState.elements = [];
+        docState.byId.clear();
+        docState.activeElement = null;
+      }
+      const str = String(html || '');
+
+      // Parse textareas with their inner text first so their content is captured accurately
+      const taRe = /<textarea\b([^>]*)>([\s\S]*?)<\/textarea>/gi;
+      let m;
+      while ((m = taRe.exec(str)) !== null) {
+        const attrs = parseAttrs(m[1]);
+        const el = makeElement('textarea', attrs, m[2]);
+        docState.elements.push(el);
+        if (el.id) docState.byId.set(el.id, el);
+      }
+
+      // Parse all other elements carrying an id or data-ev-* attribute
+      const tagRe = /<(div|button|input|select|span)\b([^>]*)>/gi;
+      while ((m = tagRe.exec(str)) !== null) {
+        const tag = m[1].toLowerCase();
+        const attrs = parseAttrs(m[2]);
+        const hasEvData = Object.keys(attrs).some((k) => k.startsWith('data-ev-'));
+        if (!attrs.id && !hasEvData) continue;
+        const el = makeElement(tag, attrs, '');
+        docState.elements.push(el);
+        if (el.id) docState.byId.set(el.id, el);
+      }
+    }
+
+    const rootEl = {
+      id: 'editVideoModalRoot',
+      _html: '',
+      contains: (node) => Boolean(node && docState.elements.includes(node)),
+      querySelectorAll: (selector) => {
+        const attrMatch = selector.match(/^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/);
+        if (!attrMatch) return [];
+        const [, attrName, attrVal] = attrMatch;
+        return docState.elements.filter((el) => {
+          const v = el.getAttribute(attrName);
+          if (v === null) return false;
+          return attrVal === undefined ? true : v === attrVal;
+        });
+      }
+    };
+    Object.defineProperty(rootEl, 'innerHTML', {
+      get: () => rootEl._html,
+      set: (val) => {
+        rootEl._html = String(val || '');
+        parseFragment(rootEl._html, true);
+      }
+    });
+
+    const documentObj = {
+      get activeElement() { return docState.activeElement; },
+      getElementById: (id) => (id === 'editVideoModalRoot' ? rootEl : (docState.byId.get(id) || null)),
+      querySelector: () => null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      createElement: () => ({ style: {}, click: () => {}, remove: () => {}, focus: () => {}, select: () => {} }),
+      body: { appendChild: () => {} }
+    };
+
+    const windowObj = {
+      localStorage,
+      confirm: () => confirmResult,
+      CreatorApp: {
+        state: null,
+        toast: (msg, o) => toasts.push({ msg, opts: o || {} }),
+        refresh: () => {}
+      },
+      Birdie: { getSVG: () => '' },
+      setTimeout,
+      clearTimeout
+    };
+    windowObj.window = windowObj;
+
+    const ctx = vm.createContext({
+      window: windowObj,
+      document: documentObj,
+      console,
+      Date,
+      JSON,
+      Math,
+      Object,
+      Array,
+      Set,
+      Map,
+      String,
+      Number,
+      Boolean,
+      Error,
+      RegExp,
+      setTimeout,
+      clearTimeout
+    });
+
+    vm.runInContext(storageSrc, ctx, { filename: 'storage.js' });
+    vm.runInContext(editVideoSrc, ctx, { filename: 'edit-video.js' });
+
+    const state = windowObj.Storage.loadState();
+    windowObj.CreatorApp.state = state;
+
+    return {
+      S: windowObj.Storage,
+      EV: windowObj.EditVideo,
+      state,
+      doc: documentObj,
+      root: rootEl,
+      toasts,
+      setFailSetItem: (v) => { failSetItem = Boolean(v); },
+      setFailRemoveItem: (v) => { failRemoveItem = Boolean(v); },
+      setConfirm: (v) => { confirmResult = Boolean(v); },
+      getEl: (id) => documentObj.getElementById(id),
+      findByAttr: (attr, val) => rootEl.querySelectorAll(`[${attr}="${val}"]`)[0] || null
+    };
+  }
+
+  // TEST 11 (Review Fix #1): Storage-full save/clear failures show "Not saved" and keep answers on screen
+  {
+    const h = createModalHarness();
+    h.state.posts.push({
+      id: 'p_full',
+      sheetId: 'p_full',
+      title: 'Storage Full Test',
+      platform: 'TikTok',
+      status: 'Filmed',
+      editBrief: {
+        about: 'Existing saved brief',
+        styleId: 'staff-meeting',
+        updatedAt: '2026-12-26T10:00:00.000Z'
+      }
+    });
+    h.S.saveState(h.state, { skipSync: true });
+
+    // Linked post: fail S.saveState via localStorage QuotaExceededError
+    h.EV.openModal({ postId: 'p_full', lockedToPost: true });
+    h.setFailSetItem(true);
+
+    const aboutEl = h.getEl('evAboutInput');
+    aboutEl.value = 'Unsaved edit when storage is full';
+    aboutEl.dispatchEvent({ type: 'input' });
+
+    const saveNote = h.getEl('evSaveNote');
+    assert.ok(saveNote.textContent.includes('Not saved'), `Expected "Not saved" on post save failure, got "${saveNote.textContent}"`);
+    assert.equal(saveNote.classList.contains('is-error'), true, 'Save note should carry error styling');
+    assert.equal(h.state.posts[0].editBrief.about, 'Existing saved brief', 'Failed save must roll back appState post.editBrief');
+
+    // Step forward -> Finish still keeps her on-screen answers!
+    h.getEl('evNextBtn').click(); // Step 2
+    h.getEl('evNextBtn').click(); // Step 3
+    h.getEl('evNextBtn').click(); // Finish
+    assert.ok(h.getEl('evFinalRequestBox').value.includes('About: Unsaved edit when storage is full'), 'Answers must stay on screen after failed save');
+    assert.ok(h.getEl('evSaveNote').textContent.includes('Not saved'), '"Not saved" status must persist across steps while failing');
+
+    // Clear brief while storage is full -> must show "Not saved" and NOT wipe answers on screen
+    h.getEl('evClearBtn').click();
+    assert.ok(h.getEl('evSaveNote').textContent.includes('Not saved'), 'Failed clear must report "Not saved"');
+    assert.ok(h.getEl('evFinalRequestBox').value.includes('About: Unsaved edit when storage is full'), 'Failed clear must keep answers on screen');
+    assert.equal(h.state.posts[0].editBrief.cleared, undefined, 'Failed clear must not mark post brief cleared');
+
+    // Quick edit: fail saveQuickDraft AND fail clearQuickDraft
+    const qh = createModalHarness();
+    qh.EV.openModal();
+    qh.setFailSetItem(true);
+    const qAbout = qh.getEl('evAboutInput');
+    qAbout.value = 'Quick edit while storage full';
+    qAbout.dispatchEvent({ type: 'input' });
+    assert.ok(qh.getEl('evSaveNote').textContent.includes('Not saved'), 'Quick edit save failure must say "Not saved"');
+    qh.getEl('evNextBtn').click();
+    qh.getEl('evNextBtn').click();
+    qh.getEl('evNextBtn').click();
+    assert.ok(qh.getEl('evFinalRequestBox').value.includes('About: Quick edit while storage full'), 'Quick edit answers stay on screen on failed save');
+
+    qh.setFailRemoveItem(true);
+    qh.getEl('evClearBtn').click();
+    assert.ok(qh.getEl('evSaveNote').textContent.includes('Not saved'), 'Quick edit clear failure must say "Not saved"');
+    assert.ok(qh.getEl('evFinalRequestBox').value.includes('About: Quick edit while storage full'), 'Quick edit clear failure keeps answers on screen');
+    console.log('PASS 11: Storage-full save/clear failures show "Not saved" and keep answers on screen');
+  }
+
+  // TEST 12 (Review Fix #2): Editing answers never wipes custom notes in Finish; only "Update from my answers" replaces
+  {
+    const h = createModalHarness();
+    h.state.posts.push({
+      id: 'p_notes',
+      sheetId: 'p_notes',
+      title: 'Slippers Video',
+      platform: 'TikTok',
+      status: 'Filmed'
+    });
+    h.S.saveState(h.state, { skipSync: true });
+
+    h.EV.openModal({ postId: 'p_notes', lockedToPost: true });
+    h.getEl('evNextBtn').click(); // Step 2
+    h.getEl('evNextBtn').click(); // Step 3
+    h.getEl('evNextBtn').click(); // Finish
+
+    const box = h.getEl('evFinalRequestBox');
+    const customNote = `${box.value}\nP.S. Please keep the laugh right at 0:04!`;
+    box.value = customNote;
+    box.dispatchEvent({ type: 'input' });
+
+    // Go back to Step 2 and change style -> must NOT wipe her custom note!
+    h.getEl('evBackBtn').click(); // Step 3
+    h.getEl('evBackBtn').click(); // Step 2
+    h.findByAttr('data-ev-style', 'porch-talk').click();
+    h.getEl('evNextBtn').click(); // Step 3
+    h.getEl('evNextBtn').click(); // Finish
+
+    assert.equal(h.getEl('evFinalRequestBox').value, customNote, 'Changing an answer must NOT wipe Ana’s custom Finish note');
+    assert.ok(h.getEl('evStaleBanner'), 'Finish must notify that answers changed since editing the box');
+    const updateBtn = h.getEl('evUpdateFromAnswersBtn');
+    assert.ok(updateBtn, 'Finish must offer "Update from my answers" button');
+
+    // Only when Ana explicitly taps "Update from my answers" should it replace her text
+    updateBtn.click();
+    const updatedBoxVal = h.getEl('evFinalRequestBox').value;
+    assert.ok(updatedBoxVal.includes('Style: Porch Talk (Test style)'), 'Updated text must reflect new style');
+    assert.equal(updatedBoxVal.includes('P.S. Please keep the laugh'), false, 'Custom note replaced only after tapping Update from my answers');
+    assert.equal(h.getEl('evStaleBanner'), null, 'Stale banner clears after updating from answers');
+    console.log('PASS 12: Custom Finish notes survive answer edits until "Update from my answers" is tapped');
+  }
+
+  // TEST 13 (Review Fix #3): Later changes to post Script or Title are detected and offer "Update from my answers"
+  {
+    const h = createModalHarness();
+    h.state.posts.push({
+      id: 'p_script',
+      sheetId: 'p_script',
+      title: 'Original Post Title',
+      platform: 'TikTok',
+      status: 'Scripted',
+      script: 'Original script line one.'
+    });
+    h.S.saveState(h.state, { skipSync: true });
+
+    // Ana tweaks the final box and closes
+    h.EV.openModal({ postId: 'p_script', lockedToPost: true });
+    h.getEl('evNextBtn').click(); // Step 2
+    h.getEl('evNextBtn').click(); // Step 3
+    h.getEl('evNextBtn').click(); // Finish
+
+    const box = h.getEl('evFinalRequestBox');
+    const tweaked = `${box.value}\nExtra note: keep cozy lighting.`;
+    box.value = tweaked;
+    box.dispatchEvent({ type: 'input' });
+    h.getEl('evCloseBtn').click();
+
+    // Later, post's Script and Title change (e.g. Posting Pack edit or Sheet import)
+    h.state.posts[0].title = 'Updated Post Title v2';
+    h.state.posts[0].script = 'Brand new updated script line two!';
+    h.S.saveState(h.state, { skipSync: true });
+
+    // Verify helper detects staleness cleanly
+    const finishState = h.EV.getFinishTextState(h.state.posts[0].editBrief, h.state.posts[0]);
+    assert.equal(finishState.sourceChangedSinceEdit, true, 'getFinishTextState must detect changed Script/Title');
+    assert.equal(finishState.showUpdateButton, true);
+
+    // Reopen Edit a Video -> Finish keeps tweaked text AND offers "Update from my answers"
+    h.EV.openModal({ postId: 'p_script', lockedToPost: true });
+    h.getEl('evNextBtn').click(); // Step 2
+    h.getEl('evNextBtn').click(); // Step 3
+    h.getEl('evNextBtn').click(); // Finish
+
+    assert.equal(h.getEl('evFinalRequestBox').value, tweaked, 'Custom text stays preserved until user taps update');
+    assert.ok(h.getEl('evStaleBanner'), 'Finish must flag that post script/title changed');
+    h.getEl('evUpdateFromAnswersBtn').click();
+
+    const refreshed = h.getEl('evFinalRequestBox').value;
+    assert.ok(refreshed.includes('Title: Updated Post Title v2'), 'Refreshed request includes updated post Title');
+    assert.ok(refreshed.includes('Script: Brand new updated script line two!'), 'Refreshed request includes updated post Script');
+    console.log('PASS 13: Later changes to post Script or Title trigger "Update from my answers" on Finish');
+  }
+
+  // TEST 14 (Review Fix #4): Preserves scroll position and button focus within a step; scrolls to top only on step change
+  {
+    const h = createModalHarness();
+    h.EV.openModal();
+
+    // Step 1: scroll down, tap a length pill -> scrollTop AND focus must stay intact
+    h.getEl('evBody').scrollTop = 240;
+    const lenBtn = h.findByAttr('data-ev-length', '30-60 sec');
+    lenBtn.focus();
+    lenBtn.click();
+
+    assert.equal(h.getEl('evBody').scrollTop, 240, 'Tapping a length chip must NOT jump evBody scrollTop to 0');
+    assert.equal(h.doc.activeElement.getAttribute('data-ev-length'), '30-60 sec', 'Button focus must stay on tapped length chip');
+
+    // Step 1 -> Step 2: step change MUST scroll to top
+    h.getEl('evNextBtn').click();
+    assert.equal(h.getEl('evBody').scrollTop, 0, 'Advancing to Step 2 must reset scrollTop to 0');
+
+    // Step 2: scroll down, tap a style card -> scrollTop AND focus stay intact
+    h.getEl('evBody').scrollTop = 120;
+    const styleCard = h.findByAttr('data-ev-style', 'birdie-finds');
+    styleCard.focus();
+    styleCard.click();
+    assert.equal(h.getEl('evBody').scrollTop, 120, 'Tapping a style card must NOT jump scrollTop to 0');
+    assert.equal(h.doc.activeElement.getAttribute('data-ev-style'), 'birdie-finds', 'Button focus must stay on tapped style card');
+
+    // Step 2 -> Step 3: step change MUST scroll to top
+    h.getEl('evNextBtn').click();
+    assert.equal(h.getEl('evBody').scrollTop, 0, 'Advancing to Step 3 must reset scrollTop to 0');
+
+    // Step 3: scroll down, tap a toggle -> scrollTop AND focus stay intact
+    h.getEl('evBody').scrollTop = 315;
+    const musicToggle = h.findByAttr('data-ev-toggle', 'softMusic');
+    musicToggle.focus();
+    musicToggle.click();
+    assert.equal(h.getEl('evBody').scrollTop, 315, 'Tapping an extras toggle must NOT jump scrollTop to 0');
+    assert.equal(h.doc.activeElement.getAttribute('data-ev-toggle'), 'softMusic', 'Button focus must stay on tapped toggle');
+
+    // Step 3 -> Step 2 (Back): step change MUST scroll to top
+    h.getEl('evBackBtn').click();
+    assert.equal(h.getEl('evBody').scrollTop, 0, 'Going back to Step 2 must reset scrollTop to 0');
+    console.log('PASS 14: Scroll position and button focus preserved within a step; step changes scroll to top');
+  }
+
+  // TEST 15 (Review Fix #5): Changed JS files and styles.css have bumped cache-busting query versions
+  {
+    assert.ok(indexHtml.includes('css/styles.css?v=3'), 'styles.css must have bumped version ?v=3');
+    assert.ok(indexHtml.includes('js/storage.js?v=3'), 'storage.js must have bumped version ?v=3');
+    assert.ok(indexHtml.includes('js/sheet-import.js?v=3'), 'sheet-import.js must have bumped version ?v=3');
+    assert.ok(indexHtml.includes('js/edit-video.js?v=3'), 'edit-video.js must have bumped version ?v=3');
+    assert.ok(indexHtml.includes('js/app.js?v=3'), 'app.js must have bumped version ?v=3');
+    console.log('PASS 15: Cache-busting ?v=3 versions confirmed on all changed JS files and styles.css');
+  }
+
+  console.log('\nALL 15 EDIT A VIDEO TESTS PASSED!');
 }
 
 runTests().catch((err) => {

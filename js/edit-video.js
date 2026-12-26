@@ -68,7 +68,8 @@
       captions: false,
       softMusic: false,
       anythingElse: '',
-      customRequestText: ''
+      customRequestText: '',
+      customRequestBaseText: ''
     };
   }
 
@@ -110,6 +111,8 @@
     brief.blooper = Boolean(brief.blooper);
     brief.captions = Boolean(brief.captions);
     brief.softMusic = Boolean(brief.softMusic);
+    brief.customRequestText = String(brief.customRequestText || '');
+    brief.customRequestBaseText = String(brief.customRequestBaseText || '');
 
     // Fill blanks from the post, and honor unsaved on-screen Posting Pack edits
     // when the brief hadn't diverged from the previously saved post value.
@@ -144,6 +147,8 @@
       merged.blooper = Boolean(merged.blooper);
       merged.captions = Boolean(merged.captions);
       merged.softMusic = Boolean(merged.softMusic);
+      merged.customRequestText = String(merged.customRequestText || '');
+      merged.customRequestBaseText = String(merged.customRequestBaseText || '');
       return merged;
     } catch (_err) {
       return createBlankBrief(defaultPlatform);
@@ -163,7 +168,10 @@
   function clearQuickDraft() {
     try {
       window.localStorage.removeItem(QUICK_EDIT_STORAGE_KEY);
-    } catch (_err) {}
+      return true;
+    } catch (_err) {
+      return false;
+    }
   }
 
   /**
@@ -263,8 +271,83 @@
       captions: Boolean(brief.captions),
       softMusic: Boolean(brief.softMusic),
       anythingElse: String(brief.anythingElse || ''),
-      customRequestText: String(brief.customRequestText || '')
+      customRequestText: String(brief.customRequestText || ''),
+      customRequestBaseText: String(brief.customRequestBaseText || '')
     };
+  }
+
+  /**
+   * Computes Finish screen text state so custom user notes are never silently
+   * overwritten, and detects whenever answers or post fields (title/script)
+   * have changed since the user tweaked the final box.
+   */
+  function getFinishTextState(brief, linkedPost) {
+    const b = brief || {};
+    const generated = formatEditRequest(b, linkedPost);
+    const hasCustomText = Boolean(trimStr(b.customRequestText));
+    const displayText = hasCustomText ? String(b.customRequestText) : generated;
+    const differsFromGenerated = hasCustomText && String(b.customRequestText) !== generated;
+    const baseText = String(b.customRequestBaseText || '');
+    const sourceChangedSinceEdit = Boolean(
+      differsFromGenerated && (!baseText || baseText !== generated)
+    );
+    return {
+      generated,
+      displayText,
+      hasCustomText,
+      differsFromGenerated,
+      sourceChangedSinceEdit,
+      showUpdateButton: differsFromGenerated
+    };
+  }
+
+  const FOCUS_DATA_ATTRS = [
+    'data-ev-platform',
+    'data-ev-length',
+    'data-ev-clip-mode',
+    'data-ev-style',
+    'data-ev-toggle',
+    'data-ev-goto'
+  ];
+
+  function captureFocusDescriptor(container) {
+    const active = document.activeElement;
+    if (!active || !container || typeof container.contains !== 'function' || !container.contains(active)) {
+      return null;
+    }
+    for (let i = 0; i < FOCUS_DATA_ATTRS.length; i += 1) {
+      const attr = FOCUS_DATA_ATTRS[i];
+      const val = typeof active.getAttribute === 'function' ? active.getAttribute(attr) : null;
+      if (val !== null && val !== undefined) {
+        return { type: 'attr', attr, val };
+      }
+    }
+    if (active.id) {
+      return { type: 'id', id: active.id };
+    }
+    return null;
+  }
+
+  function restoreFocus(container, desc) {
+    if (!desc || !container) return;
+    let target = null;
+    if (desc.type === 'id') {
+      target = document.getElementById(desc.id);
+    } else if (desc.type === 'attr' && typeof container.querySelectorAll === 'function') {
+      const candidates = container.querySelectorAll(`[${desc.attr}]`);
+      for (let i = 0; i < candidates.length; i += 1) {
+        if (candidates[i].getAttribute(desc.attr) === desc.val) {
+          target = candidates[i];
+          break;
+        }
+      }
+    }
+    if (!target || typeof target.focus !== 'function') return;
+    try {
+      target.focus({ preventScroll: true });
+    } catch (_err) {
+      target.focus();
+    }
   }
 
   /**
@@ -292,11 +375,13 @@
 
     const session = {
       step: 1, // 1 | 2 | 3 | 4 (4 = Finish)
+      lastRenderedStep: null,
       selectedPostId: options.postId || '',
       postOverride: options.postOverride || null,
       lockedToPost,
       brief: null,
       saveNote: '',
+      saveError: false,
       hasRendered: false
     };
 
@@ -316,6 +401,8 @@
 
     function loadForSelection(postId) {
       session.selectedPostId = postId || '';
+      session.saveError = false;
+      session.saveNote = '';
       if (session.selectedPostId) {
         const saved = getSavedPost(session.selectedPostId);
         const override = (session.postOverride && saved && session.postOverride.id === saved.id)
@@ -327,59 +414,134 @@
       }
     }
 
+    function cloneBriefSnapshot(briefObj) {
+      if (briefObj === undefined) return undefined;
+      try {
+        return JSON.parse(JSON.stringify(briefObj));
+      } catch (_err) {
+        return briefObj;
+      }
+    }
+
     function persistCurrentBrief() {
-      if (!session.brief) return;
+      if (!session.brief) return false;
       const payload = buildPersistableBrief(session.brief);
+      const wasError = session.saveError;
+
       if (session.selectedPostId) {
         const idx = (appState.posts || []).findIndex((p) => p && p.id === session.selectedPostId);
-        if (idx !== -1) {
-          payload.updatedAt = new Date().toISOString();
-          appState.posts[idx].editBrief = payload;
-          S.saveState(appState);
-          session.saveNote = 'Saved to this post (syncs across your devices)';
+        if (idx === -1) {
+          session.saveError = true;
+          session.saveNote = 'Not saved — post was not found (answers kept on screen)';
+          updateSaveStatusPill();
+          return false;
         }
-      } else {
-        saveQuickDraft(payload);
-        session.saveNote = 'Saved on this device only (v1)';
+        const post = appState.posts[idx];
+        const hadPrev = Object.prototype.hasOwnProperty.call(post, 'editBrief');
+        const prevBrief = hadPrev ? cloneBriefSnapshot(post.editBrief) : undefined;
+        payload.updatedAt = new Date().toISOString();
+        post.editBrief = payload;
+        const ok = Boolean(S.saveState(appState));
+        if (!ok) {
+          if (hadPrev) {
+            post.editBrief = prevBrief;
+          } else {
+            delete post.editBrief;
+          }
+          session.saveError = true;
+          session.saveNote = 'Not saved — browser storage may be full (answers kept on screen)';
+          updateSaveStatusPill();
+          return false;
+        }
+        session.saveError = false;
+        session.saveNote = 'Saved to this post (syncs across your devices)';
+        updateSaveStatusPill();
+        return true;
       }
+
+      const ok = Boolean(saveQuickDraft(payload));
+      if (!ok) {
+        session.saveError = true;
+        session.saveNote = 'Not saved — browser storage may be full (answers kept on screen)';
+        updateSaveStatusPill();
+        if (!wasError && app.toast) {
+          app.toast('Not saved: browser storage may be full. Your answers are still on screen.', { warn: true, duration: 5000 });
+        }
+        return false;
+      }
+      session.saveError = false;
+      session.saveNote = 'Saved on this device only (v1)';
       updateSaveStatusPill();
+      return true;
     }
 
     function updateSaveStatusPill() {
       const el = document.getElementById('evSaveNote');
       if (!el) return;
-      if (session.selectedPostId) {
+      el.classList.toggle('is-error', Boolean(session.saveError));
+      if (session.saveError) {
+        el.textContent = session.saveNote || 'Not saved — browser storage may be full (answers kept on screen)';
+      } else if (session.selectedPostId) {
         el.textContent = session.saveNote || 'Auto-saves to this post';
       } else {
-        el.textContent = 'Quick edit — saves on this device only for v1';
+        el.textContent = session.saveNote || 'Quick edit — saves on this device only for v1';
       }
     }
 
     function clearCurrentBrief() {
       const label = session.selectedPostId ? 'this post’s edit request answers' : 'your Quick edit answers';
-      if (!window.confirm(`Clear ${label} and start fresh?`)) return;
+      if (!window.confirm(`Clear ${label} and start fresh?`)) return false;
 
       if (session.selectedPostId) {
         const idx = (appState.posts || []).findIndex((p) => p && p.id === session.selectedPostId);
         if (idx !== -1) {
-          S.clearEditBrief(appState.posts[idx]);
-          S.saveState(appState);
+          const post = appState.posts[idx];
+          const hadPrev = Object.prototype.hasOwnProperty.call(post, 'editBrief');
+          const prevBrief = hadPrev ? cloneBriefSnapshot(post.editBrief) : undefined;
+          S.clearEditBrief(post);
+          const ok = Boolean(S.saveState(appState));
+          if (!ok) {
+            if (hadPrev) {
+              post.editBrief = prevBrief;
+            } else {
+              delete post.editBrief;
+            }
+            session.saveError = true;
+            session.saveNote = 'Not saved — could not clear right now (answers kept on screen)';
+            updateSaveStatusPill();
+            if (app.toast) {
+              app.toast('Not saved: browser storage may be full. Your answers were kept on screen.', { warn: true, duration: 5000 });
+            }
+            return false;
+          }
         }
         const saved = getSavedPost(session.selectedPostId);
         const override = (session.postOverride && saved && session.postOverride.id === saved.id)
           ? session.postOverride
           : null;
         session.brief = buildInitialBrief(saved, override, defaultPlatform);
+        session.saveError = false;
         session.saveNote = 'Cleared — ready for a fresh brief';
       } else {
-        clearQuickDraft();
+        const ok = Boolean(clearQuickDraft());
+        if (!ok) {
+          session.saveError = true;
+          session.saveNote = 'Not saved — could not clear right now (answers kept on screen)';
+          updateSaveStatusPill();
+          if (app.toast) {
+            app.toast('Not saved: could not clear browser storage. Your answers were kept on screen.', { warn: true, duration: 5000 });
+          }
+          return false;
+        }
         session.brief = createBlankBrief(defaultPlatform);
+        session.saveError = false;
         session.saveNote = 'Cleared — ready for a fresh Quick edit';
       }
 
       session.step = 1;
       if (app.toast) app.toast('Edit request cleared.');
-      render();
+      render({ scrollToTop: true });
+      return true;
     }
 
     function closeModal() {
@@ -707,9 +869,7 @@
     function renderFinish() {
       const b = session.brief;
       const effectivePost = getEffectivePost();
-      const generated = formatEditRequest(b, effectivePost);
-      const displayText = trimStr(b.customRequestText) ? b.customRequestText : generated;
-      const hasCustomEdits = Boolean(trimStr(b.customRequestText) && b.customRequestText !== generated);
+      const finishState = getFinishTextState(b, effectivePost);
 
       return `
         <div class="ev-step-intro ev-finish-intro">
@@ -718,21 +878,36 @@
           <p class="ev-subtext">Tweak anything right in the box if you want, then tap Copy and paste it to Robin with your raw clip.</p>
         </div>
 
+        ${
+          finishState.sourceChangedSinceEdit
+            ? `
+              <div class="ev-stale-banner" id="evStaleBanner" role="status">
+                <div class="ev-stale-banner-text">
+                  Your answers or post details changed since you edited this box. Your notes are kept safe below.
+                </div>
+                <button type="button" class="btn btn-blue-soft btn-sm" id="evUpdateFromAnswersBtn">Update from my answers</button>
+              </div>
+            `
+            : ''
+        }
+
         <div class="ev-finish-box">
           <div class="ev-finish-box-head">
             <label class="ev-label" for="evFinalRequestBox" style="margin:0;">Ready to paste</label>
-            ${
-              hasCustomEdits
-                ? `<button type="button" class="btn btn-soft btn-sm" id="evResetTextBtn">Reset to my answers</button>`
-                : `<span class="ev-helper-pill">Editable</span>`
-            }
+            <div id="evFinishHeadAction">
+              ${
+                finishState.showUpdateButton && !finishState.sourceChangedSinceEdit
+                  ? `<button type="button" class="btn btn-soft btn-sm" id="evUpdateFromAnswersBtn">Update from my answers</button>`
+                  : `<span class="ev-helper-pill">Editable</span>`
+              }
+            </div>
           </div>
           <textarea
             id="evFinalRequestBox"
             class="textarea ev-final-textarea"
             rows="8"
             aria-label="Edit request for Robin"
-          >${S.escapeHTML(displayText)}</textarea>
+          >${S.escapeHTML(finishState.displayText)}</textarea>
         </div>
 
         <div class="ev-copy-stage">
@@ -746,7 +921,14 @@
       `;
     }
 
-    function render() {
+    function render(renderOpts) {
+      const optsObj = renderOpts || {};
+      const prevBody = document.getElementById('evBody');
+      const prevScrollTop = prevBody ? prevBody.scrollTop : 0;
+      const stepChanged = session.lastRenderedStep !== session.step;
+      const shouldScrollTop = Boolean(optsObj.scrollToTop || stepChanged);
+      const focusDesc = !shouldScrollTop ? (optsObj.focusDesc || captureFocusDescriptor(root)) : null;
+
       const stepBody = session.step === 1
         ? renderStep1()
         : session.step === 2
@@ -807,17 +989,50 @@
       `;
 
       session.hasRendered = true;
+      session.lastRenderedStep = session.step;
       updateSaveStatusPill();
       bindEvents();
 
       const bodyEl = document.getElementById('evBody');
-      if (bodyEl) bodyEl.scrollTop = 0;
+      if (shouldScrollTop) {
+        if (bodyEl) bodyEl.scrollTop = 0;
+      } else {
+        if (bodyEl) bodyEl.scrollTop = prevScrollTop;
+        if (focusDesc) {
+          restoreFocus(root, focusDesc);
+          if (bodyEl) bodyEl.scrollTop = prevScrollTop;
+        }
+      }
     }
 
     function markAnswersChanged() {
-      // If user edits answers in steps 1-3, regenerate Finish text cleanly from their answers.
-      session.brief.customRequestText = '';
+      // Never wipe Ana's custom edits in the final box; Finish will detect the
+      // difference and offer "Update from my answers" so she chooses when to replace.
       persistCurrentBrief();
+    }
+
+    function applyUpdateFromAnswers() {
+      session.brief.customRequestText = '';
+      session.brief.customRequestBaseText = '';
+      persistCurrentBrief();
+      render();
+    }
+
+    function syncFinishUpdateControl() {
+      const headSlot = document.getElementById('evFinishHeadAction');
+      const staleBanner = document.getElementById('evStaleBanner');
+      if (!headSlot) return;
+      const finishState = getFinishTextState(session.brief, getEffectivePost());
+      if (finishState.showUpdateButton && !staleBanner) {
+        if (!document.getElementById('evUpdateFromAnswersBtn')) {
+          headSlot.innerHTML = '<button type="button" class="btn btn-soft btn-sm" id="evUpdateFromAnswersBtn">Update from my answers</button>';
+          const btn = document.getElementById('evUpdateFromAnswersBtn');
+          if (btn) btn.addEventListener('click', applyUpdateFromAnswers);
+        }
+      } else if (!finishState.showUpdateButton) {
+        if (staleBanner) staleBanner.remove();
+        headSlot.innerHTML = '<span class="ev-helper-pill">Editable</span>';
+      }
     }
 
     function bindEvents() {
@@ -838,13 +1053,13 @@
       if (backBtn) {
         backBtn.addEventListener('click', () => {
           session.step = Math.max(1, session.step - 1);
-          render();
+          render({ scrollToTop: true });
         });
       }
       if (nextBtn) {
         nextBtn.addEventListener('click', () => {
           session.step = Math.min(4, session.step + 1);
-          render();
+          render({ scrollToTop: true });
         });
       }
       if (clearBtn) {
@@ -855,8 +1070,9 @@
         btn.addEventListener('click', () => {
           const target = Number(btn.dataset.evGoto);
           if (target >= 1 && target <= 3) {
+            const changed = target !== session.step;
             session.step = target;
-            render();
+            render({ scrollToTop: changed });
           }
         });
       });
@@ -865,7 +1081,6 @@
       const postSelect = document.getElementById('evPostSelect');
       if (postSelect) {
         postSelect.addEventListener('change', () => {
-          session.saveNote = '';
           loadForSelection(postSelect.value);
           render();
         });
@@ -881,9 +1096,10 @@
 
       root.querySelectorAll('[data-ev-platform]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          session.brief.platform = btn.dataset.evPlatform;
+          const val = btn.dataset.evPlatform;
+          session.brief.platform = val;
           markAnswersChanged();
-          render();
+          render({ focusDesc: { type: 'attr', attr: 'data-ev-platform', val } });
         });
       });
 
@@ -892,15 +1108,16 @@
           const val = btn.dataset.evLength;
           session.brief.length = session.brief.length === val ? '' : val;
           markAnswersChanged();
-          render();
+          render({ focusDesc: { type: 'attr', attr: 'data-ev-length', val } });
         });
       });
 
       root.querySelectorAll('[data-ev-clip-mode]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          session.brief.rawClipMode = btn.dataset.evClipMode === 'link' ? 'link' : 'chat';
+          const mode = btn.dataset.evClipMode === 'link' ? 'link' : 'chat';
+          session.brief.rawClipMode = mode;
           markAnswersChanged();
-          render();
+          render({ focusDesc: { type: 'attr', attr: 'data-ev-clip-mode', val: mode } });
         });
       });
 
@@ -915,9 +1132,10 @@
       // Step 2 bindings
       root.querySelectorAll('[data-ev-style]').forEach((card) => {
         card.addEventListener('click', () => {
-          session.brief.styleId = card.dataset.evStyle;
+          const val = card.dataset.evStyle;
+          session.brief.styleId = val;
           markAnswersChanged();
-          render();
+          render({ focusDesc: { type: 'attr', attr: 'data-ev-style', val } });
         });
       });
 
@@ -941,7 +1159,7 @@
           const key = btn.dataset.evToggle;
           session.brief[key] = !session.brief[key];
           markAnswersChanged();
-          render();
+          render({ focusDesc: { type: 'attr', attr: 'data-ev-toggle', val: key } });
         });
       });
 
@@ -949,18 +1167,24 @@
       const finalBox = document.getElementById('evFinalRequestBox');
       if (finalBox) {
         finalBox.addEventListener('input', () => {
-          session.brief.customRequestText = finalBox.value;
+          const generated = formatEditRequest(session.brief, getEffectivePost());
+          if (finalBox.value === generated) {
+            session.brief.customRequestText = '';
+            session.brief.customRequestBaseText = '';
+          } else {
+            if (!session.brief.customRequestBaseText) {
+              session.brief.customRequestBaseText = generated;
+            }
+            session.brief.customRequestText = finalBox.value;
+          }
           persistCurrentBrief();
+          syncFinishUpdateControl();
         });
       }
 
-      const resetTextBtn = document.getElementById('evResetTextBtn');
-      if (resetTextBtn) {
-        resetTextBtn.addEventListener('click', () => {
-          session.brief.customRequestText = '';
-          persistCurrentBrief();
-          render();
-        });
+      const updateFromAnswersBtn = document.getElementById('evUpdateFromAnswersBtn');
+      if (updateFromAnswersBtn) {
+        updateFromAnswersBtn.addEventListener('click', applyUpdateFromAnswers);
       }
 
       const copyBtn = document.getElementById('evCopyForRobinBtn');
@@ -984,7 +1208,7 @@
       }
     }
 
-    render();
+    render({ scrollToTop: true });
   }
 
   window.EditVideo = {
@@ -1000,6 +1224,7 @@
     saveQuickDraft,
     clearQuickDraft,
     formatEditRequest,
+    getFinishTextState,
     openModal: openEditVideoModal
   };
 })(window, document);

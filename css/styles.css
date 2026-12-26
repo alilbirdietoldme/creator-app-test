@@ -3226,6 +3226,11 @@ a {
   margin-top: 2px;
 }
 
+.ev-save-note.is-error {
+  color: var(--color-red-deep);
+  font-weight: 800;
+}
+
 /* 1 - 2 - 3 Progress Bar */
 .ev-stepper {
   display: grid;
@@ -3672,6 +3677,27 @@ a {
 }
 
 /* Step 4: Finish & Copy for Robin */
+.ev-stale-banner {
+  background: var(--color-blue-wash);
+  border: 1.5px solid var(--color-blue);
+  border-radius: 16px;
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ev-stale-banner-text {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--color-brown-dark);
+  flex: 1;
+  min-width: 200px;
+  line-height: 1.4;
+}
+
 .ev-finish-box {
   background: var(--color-cream);
   border: 1.5px solid var(--color-tan);
