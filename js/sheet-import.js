@@ -89,6 +89,12 @@
     youtubeDescription: 'YouTube description'
   };
 
+  const PREVIEW_VALUE_DIFF_FIELDS = [
+    { key: 'date', label: 'Date' },
+    { key: 'status', label: 'Status' },
+    { key: 'caption', label: 'Caption' }
+  ];
+
   function normHeader(h) {
     return String(h || '')
       .trim()
@@ -107,18 +113,18 @@
     return map;
   }
 
-  function readCell(cells, colIndex, headerNames, fallbackIdx) {
-    const names = Array.isArray(headerNames) ? headerNames : [headerNames];
-    for (let i = 0; i < names.length; i += 1) {
-      const idx = colIndex[normHeader(names[i])];
-      if (idx !== undefined) {
-        return String(cells[idx] == null ? '' : cells[idx]).trim();
-      }
-    }
-    if (fallbackIdx !== undefined && fallbackIdx >= 0) {
-      return String(cells[fallbackIdx] == null ? '' : cells[fallbackIdx]).trim();
-    }
-    return '';
+  function findMissingHeaders(colIndex) {
+    return EXPECTED_HEADERS.filter((header) => colIndex[normHeader(header)] === undefined);
+  }
+
+  /**
+   * Strict header-based cell lookup — NO positional fallback so renamed or
+   * moved columns can never silently overwrite fields with wrong or blank data.
+   */
+  function readCell(cells, colIndex, headerName) {
+    const idx = colIndex[normHeader(headerName)];
+    if (idx === undefined) return '';
+    return String(cells[idx] == null ? '' : cells[idx]).trim();
   }
 
   function parsePlatforms(raw) {
@@ -214,27 +220,27 @@
   }
 
   function mapRowToPlanningFields(cells, colIndex, settings) {
-    const id = readCell(cells, colIndex, ['ID'], 0);
-    const date = readCell(cells, colIndex, ['Date'], 1);
-    const title = readCell(cells, colIndex, ['Title'], 2);
-    const platformRaw = readCell(cells, colIndex, ['Platform'], 3);
+    const id = readCell(cells, colIndex, 'ID');
+    const date = readCell(cells, colIndex, 'Date');
+    const title = readCell(cells, colIndex, 'Title');
+    const platformRaw = readCell(cells, colIndex, 'Platform');
     const platforms = parsePlatforms(platformRaw);
-    const format = readCell(cells, colIndex, ['Format'], 4);
-    const series = readCell(cells, colIndex, ['Series'], 5);
-    const hook = readCell(cells, colIndex, ['Hook'], 6);
-    const notes = readCell(cells, colIndex, ['Caption notes'], 7);
-    const status = readCell(cells, colIndex, ['Status'], 8) || 'Idea';
-    const scriptBy = readCell(cells, colIndex, ['Script by'], 9);
-    const editBy = readCell(cells, colIndex, ['Edit by'], 10);
-    const postedLink = readCell(cells, colIndex, ['Posted link'], 11);
-    const script = readCell(cells, colIndex, ['Script'], 12);
-    const pillar = readCell(cells, colIndex, ['Pillar'], 13);
-    const postTypeLabel = readCell(cells, colIndex, ['Post type'], 14);
+    const format = readCell(cells, colIndex, 'Format');
+    const series = readCell(cells, colIndex, 'Series');
+    const hook = readCell(cells, colIndex, 'Hook');
+    const notes = readCell(cells, colIndex, 'Caption notes');
+    const status = readCell(cells, colIndex, 'Status') || 'Idea';
+    const scriptBy = readCell(cells, colIndex, 'Script by');
+    const editBy = readCell(cells, colIndex, 'Edit by');
+    const postedLink = readCell(cells, colIndex, 'Posted link');
+    const script = readCell(cells, colIndex, 'Script');
+    const pillar = readCell(cells, colIndex, 'Pillar');
+    const postTypeLabel = readCell(cells, colIndex, 'Post type');
     const postTypeId = resolvePostTypeId(postTypeLabel, settings);
-    const productBrand = readCell(cells, colIndex, ['Product / brand'], 15);
-    const dueDate = readCell(cells, colIndex, ['Due date'], 16);
-    const checklistDone = readCell(cells, colIndex, ['Checklist done'], 17);
-    const postingPackRaw = readCell(cells, colIndex, ['Posting pack'], 18);
+    const productBrand = readCell(cells, colIndex, 'Product / brand');
+    const dueDate = readCell(cells, colIndex, 'Due date');
+    const checklistDone = readCell(cells, colIndex, 'Checklist done');
+    const postingPackRaw = readCell(cells, colIndex, 'Posting pack');
 
     const parsedPack = parsePostingPackSections(postingPackRaw);
 
@@ -355,6 +361,7 @@
 
   function diffPlanningFields(existing, nextPost) {
     const changed = [];
+    const fieldDiffs = [];
     const checkKeys = PLANNING_COMPARE_FIELDS.concat([
       'caption',
       'onScreenText',
@@ -377,22 +384,73 @@
         }
       }
     });
+
+    PREVIEW_VALUE_DIFF_FIELDS.forEach((spec) => {
+      const before = normVal(existing[spec.key]);
+      const after = normVal(nextPost[spec.key]);
+      if (before !== after) {
+        fieldDiffs.push({
+          field: spec.key,
+          label: spec.label,
+          before,
+          after
+        });
+      }
+    });
+
     if (existing.missingFromSheet && !nextPost.missingFromSheet) {
       changed.push('Restored in Sheet');
     }
-    return changed;
+    return { changedFields: changed, fieldDiffs };
+  }
+
+  function computePlanFingerprint(plan) {
+    return JSON.stringify({
+      newIds: (plan.newItems || []).map((i) => [i.id, i.title, i.date, i.status]),
+      changed: (plan.changedItems || []).map((i) => [i.id, i.existingId, i.changedFields, i.fieldDiffs]),
+      deletedInApp: (plan.deletedInAppItems || []).map((i) => [i.id, i.title, i.deletedAt]),
+      missing: (plan.missingFromSheet || []).map((i) => [i.id, i.sheetId, i.alreadyFlagged]),
+      unchangedIds: (plan.unchangedItems || []).map((i) => i.id),
+      skipped: (plan.skippedItems || []).map((i) => [i.rowNumber, i.id, i.reason])
+    });
   }
 
   /**
    * Computes a non-mutating import preview comparing the private Sheet rows
    * against the current app state.
+   * Stops with `{ ok: false, error }` if any expected column header is missing
+   * or if the Sheet returned 0 usable rows.
    */
   function planImport(currentState, payload) {
-    const state = currentState || { posts: [], settings: {} };
-    const headers = Array.isArray(payload && payload.headers) ? payload.headers : EXPECTED_HEADERS;
-    const rawRows = Array.isArray(payload && payload.rows) ? payload.rows : [];
-    const fetchedAt = (payload && payload.fetchedAt) || new Date().toISOString();
+    const state = currentState || { posts: [], settings: {}, meta: {} };
+    const payloadClone = payload ? JSON.parse(JSON.stringify(payload)) : { headers: [], rows: [] };
+    const headers = Array.isArray(payloadClone.headers) ? payloadClone.headers : [];
+    const rawRows = Array.isArray(payloadClone.rows) ? payloadClone.rows : [];
+    const fetchedAt = payloadClone.fetchedAt || new Date().toISOString();
+
+    if (headers.length === 0) {
+      return {
+        ok: false,
+        error: 'The Sheet returned no header row. Import stopped so your existing posts stay safe.'
+      };
+    }
+
     const colIndex = buildColumnIndex(headers);
+    const missingHeaders = findMissingHeaders(colIndex);
+    if (missingHeaders.length > 0) {
+      return {
+        ok: false,
+        missingHeaders,
+        error: `Sheet columns changed — missing required header(s): ${missingHeaders.join(', ')}. Import stopped so no fields get overwritten.`
+      };
+    }
+
+    if (rawRows.length === 0) {
+      return {
+        ok: false,
+        error: 'The Sheet returned 0 rows. Import stopped so your existing posts are not flagged as missing.'
+      };
+    }
 
     const existingPosts = Array.isArray(state.posts) ? state.posts : [];
     const existingBySheetId = Object.create(null);
@@ -404,10 +462,13 @@
       }
     });
 
+    const deletedPostsMap = (state.meta && state.meta.deletedItems && state.meta.deletedItems.posts) || {};
+
     const newItems = [];
     const changedItems = [];
     const unchangedItems = [];
     const skippedItems = [];
+    const deletedInAppItems = [];
     const seenSheetIds = Object.create(null);
 
     rawRows.forEach((entry, i) => {
@@ -434,10 +495,29 @@
       const nextPost = buildMergedPost(existing, planning, parsedPack, fetchedAt);
 
       if (!existing) {
-        newItems.push({ rowNumber, id: planning.id, title: nextPost.title, date: nextPost.date, status: nextPost.status, post: nextPost });
+        if (deletedPostsMap[planning.id]) {
+          deletedInAppItems.push({
+            rowNumber,
+            id: planning.id,
+            title: nextPost.title,
+            date: nextPost.date,
+            status: nextPost.status,
+            deletedAt: deletedPostsMap[planning.id],
+            post: nextPost
+          });
+        } else {
+          newItems.push({
+            rowNumber,
+            id: planning.id,
+            title: nextPost.title,
+            date: nextPost.date,
+            status: nextPost.status,
+            post: nextPost
+          });
+        }
       } else {
-        const changedFields = diffPlanningFields(existing, nextPost);
-        if (changedFields.length > 0) {
+        const diff = diffPlanningFields(existing, nextPost);
+        if (diff.changedFields.length > 0) {
           changedItems.push({
             rowNumber,
             id: planning.id,
@@ -445,7 +525,8 @@
             title: nextPost.title,
             date: nextPost.date,
             status: nextPost.status,
-            changedFields,
+            changedFields: diff.changedFields,
+            fieldDiffs: diff.fieldDiffs,
             post: nextPost
           });
         } else {
@@ -453,6 +534,13 @@
         }
       }
     });
+
+    if (Object.keys(seenSheetIds).length === 0) {
+      return {
+        ok: false,
+        error: 'The Sheet returned 0 rows with a Post ID. Import stopped so your existing posts are not flagged as missing.'
+      };
+    }
 
     // Flag posts previously linked to the Sheet that are no longer in the Sheet (NEVER auto-delete).
     const missingFromSheet = [];
@@ -470,41 +558,71 @@
       }
     });
 
-    return {
+    const plan = {
+      ok: true,
+      payload: payloadClone,
       fetchedAt,
-      range: (payload && payload.range) || 'Posts!A1:T',
+      range: payloadClone.range || 'Posts!A1:T',
       totalRowsRead: rawRows.length,
       newItems,
       changedItems,
       unchangedItems,
       skippedItems,
+      deletedInAppItems,
       missingFromSheet
     };
+    plan.fingerprint = computePlanFingerprint(plan);
+    return plan;
   }
 
   /**
-   * Applies an approved import plan to appState in-place, saving a pre-import
-   * safety snapshot first and aborting if browser storage is full.
+   * Applies an approved import plan to appState in-place:
+   * - Re-runs `planImport(appState, plan.payload)` against LIVE `appState` so
+   *   any newly synced app-only fields (metrics/attachments) are preserved.
+   * - If the live diff changed since the preview opened, returns
+   *   `{ ok: false, stale: true, freshPlan }` so the UI shows the updated preview.
+   * - Items in `deletedInAppItems` are NOT restored unless explicitly included
+   *   in `opts.restoreDeletedIds`.
    */
   function applyImportPlan(appState, plan, opts) {
     const options = opts || {};
     const S = window.Storage;
-    if (!appState || !plan) {
-      return { ok: false, error: 'Missing import plan.' };
+    if (!appState || !plan || !plan.ok || !plan.payload) {
+      return { ok: false, error: (plan && plan.error) || 'Missing valid import plan.' };
     }
 
-    const totalChanges = plan.newItems.length
-      + plan.changedItems.length
-      + plan.missingFromSheet.filter((m) => !m.alreadyFlagged).length;
+    // Re-plan against LIVE appState to prevent stale preview overwrites or duplicate imports.
+    const freshPlan = planImport(appState, plan.payload);
+    if (!freshPlan.ok) {
+      return { ok: false, error: freshPlan.error };
+    }
+
+    if (plan.fingerprint && freshPlan.fingerprint !== plan.fingerprint) {
+      return {
+        ok: false,
+        stale: true,
+        freshPlan,
+        error: 'Your data changed while this preview was open. Please review the updated preview before applying.'
+      };
+    }
+
+    const restoreSet = new Set(Array.isArray(options.restoreDeletedIds) ? options.restoreDeletedIds : []);
+    const toRestore = freshPlan.deletedInAppItems.filter((item) => restoreSet.has(item.id));
+
+    const totalChanges = freshPlan.newItems.length
+      + freshPlan.changedItems.length
+      + toRestore.length
+      + freshPlan.missingFromSheet.filter((m) => !m.alreadyFlagged).length;
 
     if (totalChanges === 0) {
       return {
         ok: true,
         added: 0,
         updated: 0,
-        flaggedMissing: plan.missingFromSheet.length,
-        skipped: plan.skippedItems.length,
-        unchanged: plan.unchangedItems.length
+        restored: 0,
+        flaggedMissing: freshPlan.missingFromSheet.length,
+        skipped: freshPlan.skippedItems.length,
+        unchanged: freshPlan.unchangedItems.length
       };
     }
 
@@ -522,16 +640,17 @@
     }
 
     const prevPostsSnapshot = JSON.parse(JSON.stringify(appState.posts || []));
+    const prevDeletedSnapshot = JSON.parse(JSON.stringify((appState.meta && appState.meta.deletedItems) || {}));
     const nowIso = new Date().toISOString();
 
-    // Update changed posts in place.
+    // Update changed posts in place (built from freshPlan so live metrics/attachments stay intact).
     const changedById = Object.create(null);
-    plan.changedItems.forEach((item) => {
+    freshPlan.changedItems.forEach((item) => {
       changedById[item.existingId] = item.post;
     });
 
     const missingById = Object.create(null);
-    plan.missingFromSheet.forEach((item) => {
+    freshPlan.missingFromSheet.forEach((item) => {
       missingById[item.id] = true;
     });
 
@@ -550,14 +669,23 @@
     });
 
     // Append new posts from Sheet.
-    plan.newItems.forEach((item) => {
+    freshPlan.newItems.forEach((item) => {
       appState.posts.push(item.post);
+    });
+
+    // Restore only explicitly checked Deleted-in-app posts (and clear their tombstone).
+    toRestore.forEach((item) => {
+      appState.posts.push(item.post);
+      if (appState.meta && appState.meta.deletedItems && appState.meta.deletedItems.posts) {
+        delete appState.meta.deletedItems.posts[item.id];
+      }
     });
 
     if (S && typeof S.saveState === 'function') {
       const savedOk = S.saveState(appState, { skipSync: Boolean(options.skipSync) });
       if (!savedOk) {
         appState.posts = prevPostsSnapshot;
+        if (appState.meta) appState.meta.deletedItems = prevDeletedSnapshot;
         const lastErr = typeof S.getLastStorageError === 'function' ? S.getLastStorageError() : null;
         return {
           ok: false,
@@ -570,11 +698,12 @@
 
     return {
       ok: true,
-      added: plan.newItems.length,
-      updated: plan.changedItems.length,
-      flaggedMissing: plan.missingFromSheet.length,
-      skipped: plan.skippedItems.length,
-      unchanged: plan.unchangedItems.length
+      added: freshPlan.newItems.length,
+      updated: freshPlan.changedItems.length,
+      restored: toRestore.length,
+      flaggedMissing: freshPlan.missingFromSheet.length,
+      skipped: freshPlan.skippedItems.length,
+      unchanged: freshPlan.unchangedItems.length
     };
   }
 

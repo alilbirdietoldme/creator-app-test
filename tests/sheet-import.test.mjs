@@ -301,7 +301,172 @@ function runTests() {
     console.log('PASS 6: Both Edge Functions enforce exact ALLOWED_USER_ID, fail closed, and sheet-import is read-only');
   }
 
-  console.log('\nALL 6 SHEET IMPORT TESTS PASSED!');
+  // TEST 7: Stale preview Repro A — metrics & attachments synced while preview is open stay intact on Apply
+  {
+    const { S, SI } = createHarness();
+    const state = S.loadState();
+    state.posts.push({ id: 'p43', sheetId: 'p43', title: 'Old Title', status: 'Draft', isSample: false, attachments: [] });
+    S.saveState(state, { skipSync: true });
+
+    const payload = {
+      headers: SAMPLE_HEADERS,
+      rows: [{ rowNumber: 2, cells: ['p43', '2026-12-30', 'Updated Sheet Title', 'TikTok', 'Reel', '', 'Hook', 'Notes', 'Ready', 'Robin', 'Robin', '', 'Script', 'AI for Everyday Life', 'Regular', '', '', '', ''] }]
+    };
+
+    const plan = SI.planImport(state, payload);
+    assert.equal(plan.ok, true);
+
+    // While preview is open, another device syncs metrics & an attachment onto p43
+    state.posts[0].metrics = { views: 4200, earnings: 18.5 };
+    state.posts[0].attachments = [{ id: 'att_new', name: 'final.mp4', source: 'link', url: 'https://example.test/final' }];
+
+    const res = SI.applyImportPlan(state, plan, { skipSync: true });
+    assert.equal(res.ok, true);
+    assert.equal(state.posts[0].title, 'Updated Sheet Title');
+    assert.deepEqual(JSON.parse(JSON.stringify(state.posts[0].metrics)), { views: 4200, earnings: 18.5 }, 'Newly synced metrics must survive Apply');
+    assert.equal(state.posts[0].attachments.length, 1);
+    assert.equal(state.posts[0].attachments[0].id, 'att_new', 'Newly synced attachment must survive Apply');
+    console.log('PASS 7: Stale preview Repro A preserves metrics & attachments synced while preview was open');
+  }
+
+  // TEST 8: Stale preview Repro B — another device imports while preview is open -> returns stale + freshPlan (no duplicates!)
+  {
+    const { S, SI } = createHarness();
+    const state = S.loadState();
+    S.saveState(state, { skipSync: true });
+
+    const payload = {
+      headers: SAMPLE_HEADERS,
+      rows: [
+        { rowNumber: 2, cells: ['p1', '2026-12-21', 'Post One', 'TikTok', 'Reel', '', '', '', 'Ready', '', '', '', '', '', 'Regular', '', '', '', ''] },
+        { rowNumber: 3, cells: ['p2', '2026-12-22', 'Post Two', 'TikTok', 'Reel', '', '', '', 'Draft', '', '', '', '', '', 'Regular', '', '', '', ''] }
+      ]
+    };
+
+    const plan = SI.planImport(state, payload);
+    assert.equal(plan.ok, true);
+    assert.equal(plan.newItems.length, 2);
+
+    // While preview is open, another device imports p1 & p2 and syncs them into state
+    state.posts.push(
+      { id: 'p1', sheetId: 'p1', title: 'Post One', date: '2026-12-21', platform: 'TikTok', platformRaw: 'TikTok', format: 'Reel', status: 'Ready', postTypeId: 'regular', postTypeLabel: 'Regular', isSample: false },
+      { id: 'p2', sheetId: 'p2', title: 'Post Two', date: '2026-12-22', platform: 'TikTok', platformRaw: 'TikTok', format: 'Reel', status: 'Draft', postTypeId: 'regular', postTypeLabel: 'Regular', isSample: false }
+    );
+
+    const res = SI.applyImportPlan(state, plan, { skipSync: true });
+    assert.equal(res.ok, false, 'Stale preview must not blindly apply');
+    assert.equal(res.stale, true);
+    assert.ok(res.freshPlan && res.freshPlan.ok);
+    assert.equal(res.freshPlan.newItems.length, 0, 'Refreshed plan should recognize p1 & p2 already exist');
+    assert.equal(state.posts.length, 2, 'Must NOT duplicate posts when another device synced first');
+    console.log('PASS 8: Stale preview Repro B detects concurrent import, returns refreshed preview, prevents duplicates');
+  }
+
+  // TEST 9: Missing/renamed column headers and empty Sheet responses stop cleanly (no positional fallback!)
+  {
+    const { S, SI } = createHarness();
+    const state = S.loadState();
+    state.posts.push({ id: 'p43', sheetId: 'p43', title: 'Keep Script', script: 'Real script', isSample: false });
+
+    // 9a: Rename "Script" header -> must stop with error (must NOT overwrite script with "")
+    const renamedHeaders = SAMPLE_HEADERS.map((h) => (h === 'Script' ? 'Script Copy' : h));
+    const badHeaderPlan = SI.planImport(state, {
+      headers: renamedHeaders,
+      rows: [{ rowNumber: 2, cells: ['p43', '2026-12-30', 'Keep Script', 'TikTok', 'Reel', '', '', '', 'Ready', '', '', '', 'Moved script', '', 'Regular', '', '', '', ''] }]
+    });
+    assert.equal(badHeaderPlan.ok, false);
+    assert.deepEqual(Array.from(badHeaderPlan.missingHeaders), ['Script']);
+    assert.match(badHeaderPlan.error, /Script/);
+
+    // 9b: Reorder columns while keeping exact header names -> reads by header name cleanly
+    const reorderedHeaders = SAMPLE_HEADERS.slice().reverse();
+    const origCells = ['p43', '2026-12-30', 'Keep Script', 'TikTok', 'Reel', '', '', '', 'Ready', '', '', '', 'Reordered script!', '', 'Regular', '', '', '', ''];
+    const reorderedPlan = SI.planImport(state, {
+      headers: reorderedHeaders,
+      rows: [{ rowNumber: 2, cells: origCells.slice().reverse() }]
+    });
+    assert.equal(reorderedPlan.ok, true);
+    assert.equal(reorderedPlan.changedItems[0].post.script, 'Reordered script!');
+
+    // 9c: Empty rows response -> must stop instead of flagging all posts missing
+    const emptyPlan = SI.planImport(state, { headers: SAMPLE_HEADERS, rows: [] });
+    assert.equal(emptyPlan.ok, false);
+    assert.match(emptyPlan.error, /0 rows/i);
+    console.log('PASS 9: Missing headers & empty Sheet responses stop safely; reordered valid headers map cleanly');
+  }
+
+  // TEST 10: Preview includes App value -> Sheet value diffs for Date, Status, and Caption
+  {
+    const { S, SI } = createHarness();
+    const state = S.loadState();
+    state.posts.push({
+      id: 'p20',
+      sheetId: 'p20',
+      title: 'Test Diffs',
+      date: '2026-12-20',
+      status: 'Idea',
+      caption: 'Old App Caption',
+      isSample: false
+    });
+
+    const plan = SI.planImport(state, {
+      headers: SAMPLE_HEADERS,
+      rows: [{ rowNumber: 2, cells: ['p20', '2026-12-28', 'Test Diffs', 'TikTok', '', '', '', '', 'Ready', '', '', '', '', '', 'Regular', '', '', '', '## Caption\nNew Sheet Caption'] }]
+    });
+    assert.equal(plan.ok, true);
+    const diffs = JSON.parse(JSON.stringify(plan.changedItems[0].fieldDiffs));
+    assert.deepEqual(diffs, [
+      { field: 'date', label: 'Date', before: '2026-12-20', after: '2026-12-28' },
+      { field: 'status', label: 'Status', before: 'Idea', after: 'Ready' },
+      { field: 'caption', label: 'Caption', before: 'Old App Caption', after: 'New Sheet Caption' }
+    ]);
+    console.log('PASS 10: Preview exposes App -> Sheet diffs for Date, Status, and Caption');
+  }
+
+  // TEST 11: Post deleted in app (tombstoned) but still in Sheet is labeled Deleted in app & unchecked by default
+  {
+    const { S, SI } = createHarness();
+    const state = S.loadState();
+    state.posts.push({ id: 'p1', sheetId: 'p1', title: 'Stay', isSample: false });
+    state.posts.push({ id: 'p9', sheetId: 'p9', title: 'Deleted By Ana', isSample: false });
+    S.saveState(state, { skipSync: true });
+
+    // Ana deletes p9 in the app -> tombstone recorded in meta.deletedItems.posts.p9
+    state.posts = state.posts.filter((p) => p.id !== 'p9');
+    S.saveState(state, { skipSync: true });
+    assert.ok(state.meta.deletedItems.posts.p9);
+
+    const payload = {
+      headers: SAMPLE_HEADERS,
+      rows: [
+        { rowNumber: 2, cells: ['p1', '2026-12-21', 'Stay', 'TikTok', '', '', '', '', 'Ready', '', '', '', '', '', 'Regular', '', '', '', ''] },
+        { rowNumber: 3, cells: ['p9', '2026-12-29', 'Deleted By Ana', 'TikTok', '', '', '', '', 'Idea', '', '', '', '', '', 'Regular', '', '', '', ''] }
+      ]
+    };
+
+    const plan = SI.planImport(state, payload);
+    assert.equal(plan.ok, true);
+    assert.equal(plan.newItems.length, 0, 'Deleted-in-app post must NOT appear as New');
+    assert.equal(plan.deletedInAppItems.length, 1);
+    assert.equal(plan.deletedInAppItems[0].id, 'p9');
+
+    // Apply without checking p9 -> p9 stays deleted!
+    const resKeepDeleted = SI.applyImportPlan(state, plan, { skipSync: true, restoreDeletedIds: [] });
+    assert.equal(resKeepDeleted.ok, true);
+    assert.equal(resKeepDeleted.restored, 0);
+    assert.equal(state.posts.some((p) => p.id === 'p9'), false, 'Unchecked Deleted-in-app post must stay deleted');
+
+    // Apply WITH p9 checked -> p9 comes back and tombstone is cleared!
+    const plan2 = SI.planImport(state, payload);
+    const resRestore = SI.applyImportPlan(state, plan2, { skipSync: true, restoreDeletedIds: ['p9'] });
+    assert.equal(resRestore.ok, true);
+    assert.equal(resRestore.restored, 1);
+    assert.equal(state.posts.some((p) => p.id === 'p9'), true, 'Checked Deleted-in-app post should restore');
+    assert.equal(Boolean(state.meta.deletedItems.posts && state.meta.deletedItems.posts.p9), false, 'Tombstone should clear on explicit restore');
+    console.log('PASS 11: Deleted-in-app post stays unchecked by default and only restores when checked');
+  }
+
+  console.log('\nALL 11 SHEET IMPORT TESTS PASSED!');
 }
 
 runTests();

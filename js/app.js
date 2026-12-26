@@ -627,14 +627,22 @@
 
           <select class="filter-select" id="filterPillar" aria-label="Filter by pillar">
             <option value="">All Pillars</option>
-            ${appState.settings.pillars
+            ${Array.from(new Set(
+              appState.settings.pillars
+                .concat(['Creator Growth University'])
+                .concat((appState.posts || []).map((p) => p && p.pillar).filter(Boolean))
+            ))
               .map((pi) => `<option value="${S.escapeHTML(pi)}" ${ui.filters.pillar === pi ? 'selected' : ''}>${S.escapeHTML(pi)}</option>`)
               .join('')}
           </select>
 
           <select class="filter-select" id="filterStatus" aria-label="Filter by status">
             <option value="">All Statuses</option>
-            ${appState.settings.statuses
+            ${Array.from(new Set(
+              appState.settings.statuses
+                .concat(['Draft', 'Ready'])
+                .concat((appState.posts || []).map((p) => p && p.status).filter(Boolean))
+            ))
               .map((st) => `<option value="${S.escapeHTML(st)}" ${ui.filters.status === st ? 'selected' : ''}>${S.escapeHTML(st)}</option>`)
               .join('')}
           </select>
@@ -1125,6 +1133,26 @@
             `
             ).join('')}
 
+            ${
+              draft.postingPackRaw
+                ? `
+                  <details class="tucked-away-box" open style="margin-top:4px;">
+                    <summary>
+                      <span>Full Posting Pack from Sheet (Read-Only)</span>
+                      <span aria-hidden="true">&#9662;</span>
+                    </summary>
+                    <div class="tucked-away-body" style="flex-direction:column;gap:8px;">
+                      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                        <span style="font-size:0.78rem;font-weight:700;color:var(--color-brown-mid);">Includes all platform captions, replies &amp; before-posting notes from your Sheet.</span>
+                        <button type="button" class="btn btn-soft btn-sm" id="copyRawPostingPackBtn">Copy Full Pack</button>
+                      </div>
+                      <pre style="margin:0;white-space:pre-wrap;word-break:break-word;font-family:inherit;font-size:0.84rem;line-height:1.45;background:var(--color-cream);border:1px solid var(--color-tan);border-radius:10px;padding:10px;max-height:260px;overflow:auto;">${S.escapeHTML(draft.postingPackRaw)}</pre>
+                    </div>
+                  </details>
+                `
+                : ''
+            }
+
             <!-- Attachments (Links + Direct Supabase Storage Audio/Video/Image Uploads) -->
             <section class="attachments-card" id="attachmentsMount" aria-label="Post attachments"></section>
           </div>
@@ -1151,12 +1179,20 @@
       modalRoot.innerHTML = '';
     };
 
+    const copyRawBtn = document.getElementById('copyRawPostingPackBtn');
+    if (copyRawBtn) {
+      copyRawBtn.addEventListener('click', async () => {
+        await S.copyText(draft.postingPackRaw || '');
+        showToast('Full Posting Pack copied!');
+      });
+    }
+
     const readForm = () => {
       const data = Object.assign({}, draft, {
         id: draft.id,
         isSample: draft.isSample,
         title: document.getElementById('packTitle').value.trim() || 'Untitled Post',
-        date: document.getElementById('packDate').value || S.toISODate(new Date()),
+        date: document.getElementById('packDate').value || '',
         platform: document.getElementById('packPlatform').value,
         postTypeId: document.getElementById('packType').value,
         pillar: document.getElementById('packPillar').value,
@@ -2858,7 +2894,7 @@
           </summary>
           <div class="tucked-away-body" style="flex-direction:column;">
             <ol class="sync-guide-steps">
-              <li><strong>Lock sign-ups in Supabase:</strong> Open <em>Authentication &rarr; Sign In / Providers &rarr; Email</em> and turn <strong>OFF</strong> &ldquo;Allow new users to sign up&rdquo; so only your account exists.</li>
+              <li><strong>Lock sign-ups in Supabase:</strong> Open <em>Authentication &rarr; Sign In / Providers</em>, leave <strong>Email</strong> turned <strong>ON</strong>, and under <em>User Signups</em> at the top turn <strong>OFF</strong> &ldquo;Allow new users to sign up&rdquo; so only your account can log in.</li>
               <li><strong>Create a read-only Google Service Account:</strong> In Google Cloud, create a service account with a JSON key, enable the Google Sheets API, and share <strong>ONLY</strong> your Content Calendar Sheet with that service account email as <strong>Viewer</strong>.</li>
               <li><strong>Add 3 Supabase Edge Function Secrets</strong> (<em>Edge Functions &rarr; Secrets</em>, never in GitHub):
                 <code>ALLOWED_USER_ID</code> (copy yours above),
@@ -2916,6 +2952,10 @@
     try {
       const payload = await window.CloudSync.invokeSheetImport();
       const plan = window.SheetImport.planImport(appState, payload);
+      if (!plan.ok) {
+        showToast(plan.error || 'Import stopped because the Sheet layout looked unexpected.', { warn: true, duration: 7500 });
+        return;
+      }
       openSheetImportPreviewModal(plan);
     } catch (err) {
       showToast(err.message || 'Could not read your Google Sheet.', { warn: true, duration: 6500 });
@@ -2927,19 +2967,34 @@
     }
   }
 
-  function openSheetImportPreviewModal(plan) {
+  function openSheetImportPreviewModal(plan, bannerNote) {
     const modalRoot = document.getElementById('modalRoot');
     const newCount = plan.newItems.length;
     const changedCount = plan.changedItems.length;
     const unchangedCount = plan.unchangedItems.length;
     const skippedCount = plan.skippedItems.length;
+    const deletedCount = (plan.deletedInAppItems || []).length;
     const missingCount = plan.missingFromSheet.length;
     const newlyFlaggedCount = plan.missingFromSheet.filter((m) => !m.alreadyFlagged).length;
-    const hasWork = newCount + changedCount + newlyFlaggedCount > 0;
+    const baseWork = newCount + changedCount + newlyFlaggedCount;
+
+    const clipVal = (val) => {
+      const clean = String(val || '').replace(/\s+/g, ' ').trim();
+      if (!clean) return '(blank)';
+      return clean.length > 80 ? `${clean.slice(0, 77)}...` : clean;
+    };
 
     const renderList = (items, emptyText, formatter) => {
       if (!items.length) return `<div style="font-size:0.82rem;color:var(--color-brown-soft);">${S.escapeHTML(emptyText)}</div>`;
-      return `<ul style="margin:6px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:4px;font-size:0.83rem;">${items.map(formatter).join('')}</ul>`;
+      return `<ul style="margin:6px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:6px;font-size:0.83rem;">${items.map(formatter).join('')}</ul>`;
+    };
+
+    const renderChangedItem = (item) => {
+      const diffs = Array.isArray(item.fieldDiffs) ? item.fieldDiffs : [];
+      const diffLines = diffs
+        .map((d) => `<div style="margin-top:2px;font-size:0.79rem;color:var(--color-brown-dark);"><strong>${S.escapeHTML(d.label)}:</strong> <code>${S.escapeHTML(clipVal(d.before))}</code> &rarr; <code>${S.escapeHTML(clipVal(d.after))}</code></div>`)
+        .join('');
+      return `<li><strong>${S.escapeHTML(item.id)}</strong> — ${S.escapeHTML(item.title)}<br/><span style="color:var(--color-brown-mid);">Updated fields: ${S.escapeHTML(item.changedFields.join(', '))}</span>${diffLines}</li>`;
     };
 
     modalRoot.innerHTML = `
@@ -2950,12 +3005,17 @@
             <button type="button" class="btn-icon" id="closeSheetImportBtn" aria-label="Cancel import">&times;</button>
           </div>
           <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+            ${
+              bannerNote
+                ? `<div class="pack-field" style="background:#FFF4E5;border-color:#B57935;font-size:0.83rem;font-weight:800;color:var(--color-brown-dark);">${S.escapeHTML(bannerNote)}</div>`
+                : ''
+            }
             <p style="margin:0;font-size:0.88rem;font-weight:700;color:var(--color-brown-dark);">
               Nothing has changed yet. One-way <strong>Sheet &rarr; App</strong> updates planning fields only.
               Your app-only fields (<strong>Results</strong>, <strong>Attachments</strong>, and local <strong>Product Links</strong>) stay untouched.
             </p>
 
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;">
               <div class="pack-field" style="text-align:center;">
                 <div style="font-size:1.3rem;font-weight:900;color:var(--color-blue-deep);">${newCount}</div>
                 <div style="font-size:0.78rem;font-weight:800;">New</div>
@@ -2968,6 +3028,16 @@
                 <div style="font-size:1.3rem;font-weight:900;color:var(--color-brown-soft);">${unchangedCount} / ${skippedCount}</div>
                 <div style="font-size:0.78rem;font-weight:800;">Same / Skipped</div>
               </div>
+              ${
+                deletedCount
+                  ? `
+                    <div class="pack-field" style="text-align:center;">
+                      <div style="font-size:1.3rem;font-weight:900;color:var(--color-brown-mid);">${deletedCount}</div>
+                      <div style="font-size:0.78rem;font-weight:800;">Deleted in app</div>
+                    </div>
+                  `
+                  : ''
+              }
               <div class="pack-field" style="text-align:center;${missingCount ? 'border-color:var(--color-red);background:#FDECEC;' : ''}">
                 <div style="font-size:1.3rem;font-weight:900;color:${missingCount ? 'var(--color-red)' : 'var(--color-brown-soft)'};">${missingCount}</div>
                 <div style="font-size:0.78rem;font-weight:800;">Missing (Kept)</div>
@@ -2993,7 +3063,28 @@
                   <details class="tucked-away-box" open>
                     <summary><span>Existing posts to update (${changedCount})</span><span aria-hidden="true">&#9662;</span></summary>
                     <div class="tucked-away-body" style="flex-direction:column;">
-                      ${renderList(plan.changedItems, 'None', (item) => `<li><strong>${S.escapeHTML(item.id)}</strong> — ${S.escapeHTML(item.title)}<br/><span style="color:var(--color-brown-mid);">Updated fields: ${S.escapeHTML(item.changedFields.join(', '))}</span></li>`)}
+                      ${renderList(plan.changedItems, 'None', renderChangedItem)}
+                    </div>
+                  </details>
+                `
+                : ''
+            }
+
+            ${
+              deletedCount
+                ? `
+                  <details class="tucked-away-box" open>
+                    <summary><span>Deleted in app — still in Sheet (${deletedCount}, unchecked by default)</span><span aria-hidden="true">&#9662;</span></summary>
+                    <div class="tucked-away-body" style="flex-direction:column;gap:6px;">
+                      <div style="font-size:0.8rem;font-weight:600;color:var(--color-brown-mid);">You deleted these in the app earlier. Leave unchecked to keep them deleted, or check any you want to bring back:</div>
+                      ${plan.deletedInAppItems
+                        .map((item) => `
+                          <label style="display:flex;align-items:flex-start;gap:8px;font-size:0.83rem;cursor:pointer;">
+                            <input type="checkbox" data-restore-deleted-id="${S.escapeHTML(item.id)}" />
+                            <span><strong>${S.escapeHTML(item.id)}</strong> — ${S.escapeHTML(item.title)} ${item.date ? `(${S.escapeHTML(item.date)})` : ''} <em>[Deleted in app]</em></span>
+                          </label>
+                        `)
+                        .join('')}
                     </div>
                   </details>
                 `
@@ -3028,13 +3119,36 @@
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-soft" id="cancelSheetImportBtn">Cancel</button>
-            <button type="button" class="btn btn-primary" id="applySheetImportBtn" ${hasWork ? '' : 'disabled'}>
-              ${hasWork ? `Apply Import (${newCount} new, ${changedCount} updated)` : 'Already Up to Date'}
+            <button type="button" class="btn btn-primary" id="applySheetImportBtn" ${baseWork > 0 ? '' : 'disabled'}>
+              ${baseWork > 0 ? `Apply Import (${newCount} new, ${changedCount} updated)` : 'Already Up to Date'}
             </button>
           </div>
         </div>
       </div>
     `;
+
+    const applyBtn = document.getElementById('applySheetImportBtn');
+    const getSelectedRestoreIds = () => Array.from(modalRoot.querySelectorAll('[data-restore-deleted-id]:checked')).map((el) => el.dataset.restoreDeletedId);
+
+    const refreshApplyBtn = () => {
+      const restoreCount = getSelectedRestoreIds().length;
+      const totalWork = baseWork + restoreCount;
+      applyBtn.disabled = totalWork === 0;
+      if (totalWork === 0) {
+        applyBtn.textContent = 'Already Up to Date';
+      } else {
+        const bits = [];
+        if (newCount) bits.push(`${newCount} new`);
+        if (changedCount) bits.push(`${changedCount} updated`);
+        if (restoreCount) bits.push(`${restoreCount} restored`);
+        if (!bits.length && newlyFlaggedCount) bits.push(`${newlyFlaggedCount} flagged`);
+        applyBtn.textContent = `Apply Import (${bits.join(', ')})`;
+      }
+    };
+
+    modalRoot.querySelectorAll('[data-restore-deleted-id]').forEach((cb) => {
+      cb.addEventListener('change', refreshApplyBtn);
+    });
 
     const close = () => { modalRoot.innerHTML = ''; };
     document.getElementById('closeSheetImportBtn').addEventListener('click', close);
@@ -3042,9 +3156,15 @@
     document.getElementById('sheetImportBackdrop').addEventListener('click', (e) => {
       if (e.target.id === 'sheetImportBackdrop') close();
     });
-    document.getElementById('applySheetImportBtn').addEventListener('click', () => {
-      const res = window.SheetImport.applyImportPlan(appState, plan);
+    applyBtn.addEventListener('click', () => {
+      const restoreDeletedIds = getSelectedRestoreIds();
+      const res = window.SheetImport.applyImportPlan(appState, plan, { restoreDeletedIds });
       if (!res.ok) {
+        if (res.stale && res.freshPlan) {
+          showToast(res.error || 'Your posts changed while this preview was open — showing the refreshed preview.', { warn: true, duration: 6000 });
+          openSheetImportPreviewModal(res.freshPlan, 'Your posts updated while this preview was open. Review the refreshed changes below before applying.');
+          return;
+        }
         showToast(res.error || 'Import was cancelled so your local data stays safe.', { warn: true, duration: 7000 });
         return;
       }
@@ -3052,6 +3172,7 @@
       const parts = [];
       if (res.added) parts.push(`${res.added} added`);
       if (res.updated) parts.push(`${res.updated} updated`);
+      if (res.restored) parts.push(`${res.restored} restored`);
       if (res.flaggedMissing) parts.push(`${res.flaggedMissing} flagged missing`);
       showToast(`Sheet import applied (${parts.join(', ') || 'up to date'})!`);
       renderAll();
