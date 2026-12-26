@@ -3150,3 +3150,659 @@ a {
   border: 1.5px solid var(--color-blue);
   color: var(--color-brown-dark);
 }
+
+/* ==========================================================================
+   Edit a Video — 3-Step Request Studio (Original Birdie Stationery, ZERO GREEN)
+   ========================================================================== */
+.ev-backdrop {
+  z-index: 130;
+}
+
+.ev-panel {
+  max-width: 720px;
+  max-height: 92vh;
+  background: var(--color-cream-card);
+  border: 2.5px solid var(--color-brown-dark);
+}
+
+.ev-panel.ev-no-anim {
+  animation: none;
+}
+
+.ev-header {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+  padding: 18px 24px 16px;
+  background: linear-gradient(180deg, var(--color-cream-card) 0%, var(--color-cream) 100%);
+  border-bottom: 1.5px solid var(--color-tan);
+}
+
+.ev-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ev-brand-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ev-bird-badge {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--color-blue-wash);
+  border: 1.5px solid var(--color-blue);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+}
+
+.ev-bird-badge svg {
+  width: 30px;
+  height: 30px;
+  display: block;
+}
+
+.ev-title {
+  font-family: var(--font-display);
+  font-size: 1.4rem;
+  font-weight: 700;
+  color: var(--color-brown-dark);
+  line-height: 1.15;
+}
+
+.ev-save-note {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--color-brown-soft);
+  margin-top: 2px;
+}
+
+/* 1 - 2 - 3 Progress Bar */
+.ev-stepper {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.ev-step-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--color-tan);
+  background: var(--color-cream-card);
+  color: var(--color-brown-mid);
+  font-size: 0.84rem;
+  font-weight: 800;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.ev-step-pill:hover {
+  border-color: var(--color-blue-deep);
+  color: var(--color-brown-dark);
+}
+
+.ev-step-pill.is-active {
+  background: var(--color-blue-wash);
+  border-color: var(--color-blue-deep);
+  color: var(--color-brown-dark);
+  box-shadow: 0 0 0 3px var(--color-blue-soft);
+}
+
+.ev-step-pill.is-done {
+  background: var(--color-cream-deep);
+  border-color: var(--color-tan-deep);
+  color: var(--color-brown-dark);
+}
+
+.ev-step-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.76rem;
+  font-weight: 800;
+  background: var(--color-cream-deep);
+  color: var(--color-brown-dark);
+  flex-shrink: 0;
+}
+
+.ev-step-pill.is-active .ev-step-num {
+  background: var(--color-blue-deep);
+  color: #FFFFFF;
+}
+
+.ev-step-pill.is-done .ev-step-num {
+  background: var(--color-brown);
+  color: var(--color-cream-card);
+}
+
+.ev-body {
+  padding: 24px 28px 28px;
+  gap: 20px;
+  background: var(--color-cream-card);
+}
+
+.ev-step-intro {
+  text-align: left;
+  padding-bottom: 4px;
+}
+
+.ev-finish-intro {
+  text-align: center;
+}
+
+.ev-eyebrow {
+  font-size: 0.76rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--color-blue-deep);
+  margin-bottom: 4px;
+}
+
+.ev-heading {
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--color-brown-dark);
+  margin: 0 0 6px;
+}
+
+.ev-subtext {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--color-brown-mid);
+}
+
+.ev-field-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ev-label {
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--color-brown-dark);
+}
+
+.ev-input-lg,
+.ev-select-lg {
+  padding: 12px 14px;
+  font-size: 0.96rem;
+  border-radius: 13px;
+}
+
+.ev-linked-banner {
+  background: var(--color-blue-wash);
+  border: 1.5px solid var(--color-blue);
+  border-radius: var(--radius-md);
+  padding: 13px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ev-linked-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: var(--color-brown-dark);
+  font-size: 0.94rem;
+}
+
+.ev-mini-badge {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--color-blue-deep);
+  color: #FFFFFF;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.ev-linked-id {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--color-blue-deep);
+  background: var(--color-cream-card);
+  border: 1px solid var(--color-blue);
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+}
+
+.ev-linked-hint {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--color-brown-mid);
+}
+
+.ev-device-note {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--color-brown-mid);
+  background: var(--color-cream);
+  border: 1.5px dashed var(--color-tan-deep);
+  border-radius: 12px;
+  padding: 9px 12px;
+}
+
+.ev-device-note.is-synced {
+  background: var(--color-blue-wash);
+  border-style: solid;
+  border-color: var(--color-blue);
+  color: var(--color-blue-deep);
+}
+
+.ev-helper-line {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--color-brown-soft);
+}
+
+/* Tappable Choice Pills */
+.ev-chip-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+
+.ev-choice-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--color-tan);
+  background: var(--color-cream);
+  color: var(--color-brown-dark);
+  font-size: 0.9rem;
+  font-weight: 800;
+  transition: transform 0.12s ease, border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+}
+
+.ev-choice-pill:hover {
+  border-color: var(--color-blue-deep);
+  background: var(--color-blue-wash);
+}
+
+.ev-choice-pill.is-selected {
+  background: var(--color-blue-wash);
+  border-color: var(--color-blue-deep);
+  color: var(--color-brown-dark);
+  box-shadow: 0 0 0 3px var(--color-blue-soft);
+}
+
+.ev-pill-check {
+  color: var(--color-blue-deep);
+  font-weight: 900;
+}
+
+/* Raw Clip Segmented Choice */
+.ev-segment-row {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.ev-segment-btn {
+  min-height: 48px;
+  padding: 11px 14px;
+  border-radius: 14px;
+  border: 1.5px solid var(--color-tan);
+  background: var(--color-cream);
+  color: var(--color-brown-dark);
+  font-size: 0.92rem;
+  font-weight: 800;
+  transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+}
+
+.ev-segment-btn:hover {
+  border-color: var(--color-blue-deep);
+}
+
+.ev-segment-btn.is-selected {
+  background: var(--color-blue-wash);
+  border-color: var(--color-blue-deep);
+  box-shadow: 0 0 0 3px var(--color-blue-soft);
+}
+
+/* Step 2: Big Tappable Style Cards */
+.ev-style-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+}
+
+.ev-style-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 10px;
+  min-height: 184px;
+  padding: 18px 16px 20px;
+  border-radius: 20px;
+  border: 2px solid var(--color-tan);
+  background: var(--color-cream);
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ev-style-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--color-blue-deep);
+  background: var(--color-cream-card);
+  box-shadow: var(--shadow-md);
+}
+
+.ev-style-card.is-selected {
+  background: var(--color-blue-wash);
+  border-color: var(--color-blue-deep);
+  box-shadow: 0 0 0 3px var(--color-blue-soft), var(--shadow-md);
+}
+
+.ev-style-card-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ev-default-badge {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--color-cream-card);
+  border: 1px solid var(--color-tan-deep);
+  color: var(--color-brown-mid);
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.ev-test-badge {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--color-red-soft);
+  border: 1px solid var(--color-red);
+  color: var(--color-red-deep);
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.ev-style-check {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid var(--color-tan-deep);
+  background: var(--color-cream-card);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.86rem;
+  font-weight: 900;
+  color: #FFFFFF;
+  flex-shrink: 0;
+}
+
+.ev-style-check.is-selected {
+  background: var(--color-blue-deep);
+  border-color: var(--color-blue-deep);
+}
+
+.ev-style-name {
+  font-family: var(--font-display);
+  font-size: 1.24rem;
+  font-weight: 700;
+  color: var(--color-brown-dark);
+  line-height: 1.2;
+  margin-top: 4px;
+}
+
+.ev-style-desc {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--color-brown-mid);
+  line-height: 1.45;
+}
+
+/* Step 3: Optional Extras & Toggles */
+.ev-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 14px;
+}
+
+.ev-toggle-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ev-toggle-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+  padding: 13px 16px;
+  border-radius: 16px;
+  border: 1.5px solid var(--color-tan);
+  background: var(--color-cream);
+  transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+}
+
+.ev-toggle-card:hover {
+  border-color: var(--color-blue-deep);
+}
+
+.ev-toggle-card.is-on {
+  background: var(--color-blue-wash);
+  border-color: var(--color-blue-deep);
+  box-shadow: 0 0 0 2px var(--color-blue-soft);
+}
+
+.ev-toggle-title {
+  font-size: 0.94rem;
+  font-weight: 800;
+  color: var(--color-brown-dark);
+}
+
+.ev-toggle-sub {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--color-brown-soft);
+  margin-top: 2px;
+}
+
+.ev-switch {
+  width: 46px;
+  height: 26px;
+  border-radius: var(--radius-pill);
+  background: var(--color-tan);
+  position: relative;
+  flex-shrink: 0;
+  transition: background 0.16s ease;
+}
+
+.ev-switch.is-on {
+  background: var(--color-blue-deep);
+}
+
+.ev-switch-knob {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--color-cream-card);
+  box-shadow: 0 1px 4px rgba(44, 26, 17, 0.22);
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  transition: transform 0.16s ease;
+}
+
+.ev-switch.is-on .ev-switch-knob {
+  transform: translateX(20px);
+}
+
+/* Step 4: Finish & Copy for Robin */
+.ev-finish-box {
+  background: var(--color-cream);
+  border: 1.5px solid var(--color-tan);
+  border-radius: 18px;
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ev-finish-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ev-helper-pill {
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: var(--color-blue-deep);
+  background: var(--color-blue-wash);
+  border: 1px solid var(--color-blue);
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+}
+
+.ev-final-textarea {
+  background: var(--color-cream-card);
+  border: 1.5px solid var(--color-tan);
+  border-radius: 12px;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--color-brown-dark);
+  min-height: 165px;
+  resize: vertical;
+}
+
+.ev-copy-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+
+.ev-copy-big-btn {
+  width: 100%;
+  max-width: 380px;
+  min-height: 54px;
+  font-size: 1.08rem;
+  justify-content: center;
+}
+
+.ev-copy-hint {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--color-brown-mid);
+}
+
+.ev-footer {
+  padding: 14px 24px;
+}
+
+.ev-footer-left,
+.ev-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ev-next-btn {
+  min-height: 46px;
+  padding: 10px 22px;
+  font-size: 0.96rem;
+}
+
+@media (max-width: 720px) {
+  .ev-header {
+    padding: 14px 16px 12px;
+  }
+
+  .ev-body {
+    padding: 18px 16px 22px;
+    gap: 16px;
+  }
+
+  .ev-footer {
+    padding: 12px 16px;
+  }
+
+  .ev-step-pill {
+    padding: 8px 8px;
+    font-size: 0.76rem;
+    gap: 5px;
+  }
+
+  .ev-step-num {
+    width: 20px;
+    height: 20px;
+    font-size: 0.72rem;
+  }
+
+  .ev-heading {
+    font-size: 1.3rem;
+  }
+
+  .ev-style-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .ev-style-card {
+    min-height: auto;
+    padding: 16px;
+  }
+
+  .ev-two-col,
+  .ev-segment-row {
+    grid-template-columns: 1fr;
+  }
+
+  .ev-footer-right {
+    flex: 1;
+    justify-content: flex-end;
+  }
+
+  .ev-next-btn {
+    flex: 1;
+    justify-content: center;
+  }
+}
+

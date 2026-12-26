@@ -38,6 +38,7 @@
     toast: (msg, opts) => showToast(msg, opts),
     openQuickCapture: () => openQuickCaptureModal(),
     openPostingPack: (postId, defaultDate, defaultPillar) => openPostingPackModal(postId, defaultDate, defaultPillar),
+    openEditVideo: (opts) => window.EditVideo && window.EditVideo.openModal(opts),
     getPostType: (id) => getPostType(id),
     save: () => S.saveState(appState)
   };
@@ -397,6 +398,9 @@
             <button type="button" class="btn btn-hero" id="doThisNextBtn">
               Do this next &rarr;
             </button>
+            <button type="button" class="btn btn-primary" id="editVideoTodayBtn">
+              Edit a Video
+            </button>
             <button type="button" class="btn btn-blue-soft" id="askBirdieTodayBtn">
               &#10022; Ask Birdie
             </button>
@@ -474,6 +478,15 @@
     document.getElementById('askBirdieTodayBtn').addEventListener('click', () => {
       openBirdieChatModal();
     });
+
+    const editVideoTodayBtn = document.getElementById('editVideoTodayBtn');
+    if (editVideoTodayBtn) {
+      editVideoTodayBtn.addEventListener('click', () => {
+        if (window.EditVideo) {
+          window.EditVideo.openModal();
+        }
+      });
+    }
 
     document.getElementById('doThisNextBtn').addEventListener('click', () => {
       const next = appState.todayTasks.slice(0, 3).find((t) => !t.done);
@@ -1085,6 +1098,7 @@
 
             <div class="pack-actions-bar">
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary btn-sm" id="editVideoPackBtn">Edit a Video</button>
                 <button type="button" class="btn btn-blue-soft btn-sm" id="copyAllPackBtn">Copy All Fields</button>
                 <button type="button" class="btn btn-soft btn-sm" id="openTeleprompterBtn">&#9654; Open Teleprompter</button>
               </div>
@@ -1377,6 +1391,26 @@
       openTeleprompter(scriptText, document.getElementById('packTitle').value.trim() || 'Script');
     });
 
+    // Edit a Video button (pre-fills from live on-screen edits; asks to save brand-new posts first)
+    const editVideoPackBtn = document.getElementById('editVideoPackBtn');
+    if (editVideoPackBtn) {
+      editVideoPackBtn.addEventListener('click', () => {
+        if (isNew) {
+          showToast('Save this post first (tap Add to Calendar below), then open Edit a Video!', { duration: 4500 });
+          const saveBtn = document.getElementById('savePackBtn');
+          if (saveBtn) saveBtn.focus();
+          return;
+        }
+        if (window.EditVideo) {
+          window.EditVideo.openModal({
+            postId: draft.id,
+            postOverride: readForm(),
+            lockedToPost: true
+          });
+        }
+      });
+    }
+
     function formatFileSize(bytes) {
       const n = Number(bytes || 0);
       if (!n) return '';
@@ -1636,12 +1670,13 @@
     document.getElementById('savePackBtn').addEventListener('click', () => {
       const updated = readForm();
       if (isNew) {
+        delete updated.editBrief;
         appState.posts.push(updated);
         showToast(B.Brain.getMessage('post_created'));
       } else {
         const idx = appState.posts.findIndex((p) => p.id === draft.id);
         if (idx !== -1) {
-          appState.posts[idx] = Object.assign({}, appState.posts[idx], updated);
+          appState.posts[idx] = S.mergePostSave(appState.posts[idx], updated);
         }
         showToast('Posting Pack saved.');
       }
@@ -1673,7 +1708,7 @@
       });
     }
 
-    // Repurpose / Duplicate onto another platform (keeps link attachments safely)
+    // Repurpose / Duplicate onto another platform (keeps link attachments safely; starts with no editBrief)
     const repBtn = document.getElementById('repurposePostBtn');
     if (repBtn) {
       repBtn.addEventListener('click', () => {
@@ -1682,7 +1717,7 @@
         const curIdx = platforms.indexOf(cur.platform);
         const nextPlatform = platforms[(curIdx + 1) % platforms.length] || cur.platform;
         const linkAtts = (cur.attachments || []).filter((a) => a.source === 'link').map((a) => Object.assign({}, a, { id: S.uid('att') }));
-        const clone = Object.assign({}, cur, {
+        const clone = S.clonePostForRepurpose(cur, {
           id: S.uid('post'),
           isSample: false,
           title: `${cur.title} (${nextPlatform})`,

@@ -354,6 +354,7 @@
       if (existing.productLink !== undefined) base.productLink = existing.productLink;
       if (existing.hashtags !== undefined) base.hashtags = existing.hashtags;
       if (existing.createdAt !== undefined) base.createdAt = existing.createdAt;
+      if (existing.editBrief !== undefined) base.editBrief = JSON.parse(JSON.stringify(existing.editBrief));
     }
 
     return base;
