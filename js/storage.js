@@ -187,6 +187,78 @@
     return canonicalize(item, { updatedAt: true });
   }
 
+  function postNonBriefSignature(item) {
+    return canonicalize(item, { updatedAt: true, editBrief: true });
+  }
+
+  function editBriefSignature(brief) {
+    if (!brief || typeof brief !== 'object') return 'null';
+    return canonicalize(brief, { updatedAt: true });
+  }
+
+  function isEditBriefCleared(brief) {
+    return Boolean(brief && typeof brief === 'object' && brief.cleared === true);
+  }
+
+  function editBriefEffectiveTs(brief, post) {
+    if (!brief || typeof brief !== 'object') return 0;
+    const ownTs = parseTs(brief.updatedAt);
+    if (ownTs > 0) return ownTs;
+    return (post ? itemEffectiveTs(post) : 0) || 1;
+  }
+
+  function mergeEditBriefs(localPost, remotePost) {
+    const lBrief = localPost && localPost.editBrief && typeof localPost.editBrief === 'object'
+      ? localPost.editBrief : null;
+    const rBrief = remotePost && remotePost.editBrief && typeof remotePost.editBrief === 'object'
+      ? remotePost.editBrief : null;
+    if (!lBrief && !rBrief) return undefined;
+    if (lBrief && !rBrief) return deepClone(lBrief);
+    if (!lBrief && rBrief) return deepClone(rBrief);
+    const lTs = editBriefEffectiveTs(lBrief, localPost);
+    const rTs = editBriefEffectiveTs(rBrief, remotePost);
+    if (lTs > rTs) return deepClone(lBrief);
+    if (rTs > lTs) return deepClone(rBrief);
+    return deepClone(rBrief);
+  }
+
+  function clearEditBrief(post, nowIso) {
+    if (!post || typeof post !== 'object') return null;
+    post.editBrief = {
+      cleared: true,
+      updatedAt: nowIso || new Date().toISOString()
+    };
+    return post.editBrief;
+  }
+
+  /**
+   * Applies Posting Pack modal edits onto the latest live post without ever
+   * letting a stale modal draft overwrite a newer or cleared editBrief.
+   */
+  function mergePostSave(existingPost, formUpdated) {
+    const live = existingPost && typeof existingPost === 'object' ? deepClone(existingPost) : {};
+    const next = formUpdated && typeof formUpdated === 'object' ? deepClone(formUpdated) : {};
+    const liveBrief = live.editBrief !== undefined ? deepClone(live.editBrief) : undefined;
+    delete next.editBrief;
+    const merged = Object.assign({}, live, next);
+    if (liveBrief !== undefined) {
+      merged.editBrief = liveBrief;
+    } else {
+      delete merged.editBrief;
+    }
+    return merged;
+  }
+
+  /**
+   * Duplicates a post for repurposing. Always drops editBrief so the copy starts fresh.
+   */
+  function clonePostForRepurpose(sourcePost, overrides) {
+    const copy = Object.assign({}, deepClone(sourcePost || {}), overrides || {});
+    delete copy.editBrief;
+    delete copy.updatedAt;
+    return copy;
+  }
+
   function normalizeDeletedItems(rawDeleted) {
     const out = {};
     if (!rawDeleted || typeof rawDeleted !== 'object') return out;
@@ -267,7 +339,7 @@
     if (!state || typeof state !== 'object') return false;
     for (let i = 0; i < COLLECTION_KEYS.length; i += 1) {
       const list = Array.isArray(state[COLLECTION_KEYS[i]]) ? state[COLLECTION_KEYS[i]] : [];
-      if (list.some((item) => item && (!item.isSample || parseTs(item.updatedAt) > 0))) {
+      if (list.some((item) => item && (!item.isSample || parseTs(item.updatedAt) > 0 || (item.editBrief && parseTs(item.editBrief.updatedAt) > 0)))) {
         return true;
       }
     }
@@ -314,7 +386,26 @@
           if (!item.isSample) {
             item.updatedAt = nowIso;
           }
+          if (col === 'posts' && item.editBrief && typeof item.editBrief === 'object' && !parseTs(item.editBrief.updatedAt)) {
+            item.editBrief.updatedAt = nowIso;
+          }
           if (deletedItems[col] && deletedItems[col][item.id]) {
+            delete deletedItems[col][item.id];
+          }
+        } else if (col === 'posts') {
+          const nonBriefChanged = postNonBriefSignature(oldItem) !== postNonBriefSignature(item);
+          const briefChanged = editBriefSignature(oldItem.editBrief) !== editBriefSignature(item.editBrief);
+          if (nonBriefChanged) {
+            item.updatedAt = nowIso;
+          }
+          if (briefChanged) {
+            if (item.editBrief && typeof item.editBrief === 'object') {
+              item.editBrief.updatedAt = nowIso;
+            } else if (!item.editBrief && oldItem.editBrief && !isEditBriefCleared(oldItem.editBrief)) {
+              item.editBrief = { cleared: true, updatedAt: nowIso };
+            }
+          }
+          if ((nonBriefChanged || briefChanged) && deletedItems[col] && deletedItems[col][item.id]) {
             delete deletedItems[col][item.id];
           }
         } else if (itemSignature(oldItem) !== itemSignature(item)) {
@@ -402,12 +493,12 @@
     COLLECTION_KEYS.forEach((col) => {
       const localArr = (local[col] || []).filter((item) => {
         if (!item) return false;
-        if (dropLocalUntouchedSamples && item.isSample && !parseTs(item.updatedAt)) return false;
+        if (dropLocalUntouchedSamples && item.isSample && !parseTs(item.updatedAt) && !(item.editBrief && parseTs(item.editBrief.updatedAt))) return false;
         return true;
       });
       const remoteArr = (remote[col] || []).filter((item) => {
         if (!item) return false;
-        if (dropRemoteUntouchedSamples && item.isSample && !parseTs(item.updatedAt)) return false;
+        if (dropRemoteUntouchedSamples && item.isSample && !parseTs(item.updatedAt) && !(item.editBrief && parseTs(item.editBrief.updatedAt))) return false;
         return true;
       });
 
@@ -476,17 +567,37 @@
 
         if (!winner) return;
 
+        // Posts merge editBrief independently by its own updatedAt so a newer post
+        // edit (e.g. caption) never wipes a brief edited on another device, and a
+        // cleared brief stays cleared. Clone winner so local/remote inputs stay
+        // immutable for accurate localChanged/remoteChanged detection.
+        let activityMs = winMs;
+        if (col === 'posts') {
+          winner = deepClone(winner);
+          if (L && R) {
+            const mergedBrief = mergeEditBriefs(L, R);
+            if (mergedBrief !== undefined) {
+              winner.editBrief = mergedBrief;
+            } else {
+              delete winner.editBrief;
+            }
+          }
+          if (winner.editBrief && typeof winner.editBrief === 'object') {
+            activityMs = Math.max(activityMs, editBriefEffectiveTs(winner.editBrief, winner));
+          }
+        }
+
         // If sample data was cleared on either device, drop untouched/older sample items.
         // Restored samples carry an updatedAt newer than sampleClearedAt, so they survive.
-        if (winner.isSample && sampleClearedMs > 0 && winMs <= sampleClearedMs) {
+        if (winner.isSample && sampleClearedMs > 0 && activityMs <= sampleClearedMs) {
           return;
         }
 
         // Compare winning item against any tombstone for this ID.
-        if (delMs > 0 && delMs > winMs) {
+        if (delMs > 0 && delMs > activityMs) {
           return;
         }
-        if (delMs > 0 && winMs >= delMs) {
+        if (delMs > 0 && activityMs >= delMs) {
           delete colDel[id];
         }
 
@@ -868,6 +979,10 @@
     escapeHTML,
     countHashtags,
     slugify,
-    copyText
+    copyText,
+    isEditBriefCleared,
+    clearEditBrief,
+    mergePostSave,
+    clonePostForRepurpose
   };
 })(window);
