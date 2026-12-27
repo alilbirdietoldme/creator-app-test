@@ -3832,3 +3832,76 @@ a {
   }
 }
 
+/* ==========================================================================
+   Comment Scrubber Embedded View (Zero Green — Vintage Stationery Tokens)
+   ========================================================================== */
+.scrubber-view {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.scrubber-view-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.scrubber-view-title {
+  font-size: 1.65rem;
+  margin: 0;
+}
+
+.scrubber-view-sub {
+  margin: 4px 0 0;
+  color: var(--color-brown-mid);
+  font-size: 0.94rem;
+}
+
+.scrubber-view-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.scrubber-view-actions a.btn {
+  text-decoration: none;
+}
+
+.scrubber-tip {
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--color-blue-wash);
+  border: 1.5px solid var(--color-blue);
+  color: var(--color-brown-dark);
+  font-size: 0.88rem;
+}
+
+.scrubber-embed-card {
+  background: var(--color-cream-card);
+  border: 2px solid var(--color-tan);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+}
+
+.scrubber-iframe {
+  width: 100%;
+  height: calc(100vh - 230px);
+  min-height: 620px;
+  border: none;
+  display: block;
+  background: var(--color-cream-card);
+}
+
+@media (max-width: 720px) {
+  .scrubber-iframe {
+    height: calc(100dvh - 240px);
+    min-height: 520px;
+  }
+}
+
+

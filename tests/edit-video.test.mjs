@@ -1085,12 +1085,12 @@ async function runTests() {
 
   // TEST 15 (Review Fix #5): Changed JS files and styles.css have bumped cache-busting query versions
   {
-    assert.ok(indexHtml.includes('css/styles.css?v=3'), 'styles.css must have bumped version ?v=3');
+    assert.ok(/css\/styles\.css\?v=([3-9]|\d{2,})/.test(indexHtml), 'styles.css must have bumped version >= v=3');
     assert.ok(indexHtml.includes('js/storage.js?v=3'), 'storage.js must have bumped version ?v=3');
     assert.ok(indexHtml.includes('js/sheet-import.js?v=3'), 'sheet-import.js must have bumped version ?v=3');
     assert.ok(indexHtml.includes('js/edit-video.js?v=3'), 'edit-video.js must have bumped version ?v=3');
-    assert.ok(indexHtml.includes('js/app.js?v=3'), 'app.js must have bumped version ?v=3');
-    console.log('PASS 15: Cache-busting ?v=3 versions confirmed on all changed JS files and styles.css');
+    assert.ok(/js\/app\.js\?v=([3-9]|\d{2,})/.test(indexHtml), 'app.js must have bumped version >= v=3');
+    console.log('PASS 15: Cache-busting versions (>= v=3) confirmed on all changed JS files and styles.css');
   }
 
   console.log('\nALL 15 EDIT A VIDEO TESTS PASSED!');
