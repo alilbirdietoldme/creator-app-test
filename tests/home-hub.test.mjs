@@ -314,6 +314,8 @@ await test('Real Chrome: every Home and Resources button does its job', async ()
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1366, height: 768, deviceScaleFactor: 1, mobile: false });
     await home();
     assert.ok((await overflow()) <= 0, 'Home must not scroll sideways on a laptop');
+    await click('#focusTopBtn');
+    assert.equal(await evalJs('CreatorApp.ui.view'), 'focus', 'Focus shortcut opens Focus Mode');
   });
 });
 
