@@ -340,7 +340,8 @@ async function runChromeE2E(chromeBin) {
 
     // =========================================================================
     // SCENARIO 2: 1 new row + 1 edited row -> "Add it" adds ONLY the new row,
-    //             leaves existing edited post completely untouched, keeps Review line!
+    //             leaves the existing post untouched, and never claims a post changed.
+    //             Marking a post Posted in the app must not bring the banner back.
     // =========================================================================
     mock.sheetPayload = {
       headers: SHEET_HEADERS,
@@ -368,23 +369,21 @@ async function runChromeE2E(chromeBin) {
 
     const s2 = await evalJs(`(() => {
       const beforeText = (document.getElementById('sheetUpdateBanner')?.textContent || '').replace(/\\s+/g, ' ').trim();
-      const hasReviewBefore = Boolean(document.getElementById('sheetBannerReviewBtn'));
       document.getElementById('sheetBannerAddNewBtn').click();
 
       const p39 = window.CreatorApp.state.posts.find((p) => p.id === 'p39');
       const p51 = window.CreatorApp.state.posts.find((p) => p.id === 'p51');
       const afterText = (document.getElementById('sheetUpdateBanner')?.textContent || '').replace(/\\s+/g, ' ').trim();
       const hasAddAfter = Boolean(document.getElementById('sheetBannerAddNewBtn'));
-      const hasReviewAfter = Boolean(document.getElementById('sheetBannerReviewBtn'));
 
-      // Tap Review -> opens existing Sheet Import Preview modal
-      document.getElementById('sheetBannerReviewBtn').click();
-      const previewModalOpen = Boolean(document.getElementById('sheetImportBackdrop'));
-      document.getElementById('cancelSheetImportBtn')?.click();
+      // Ana marks the new post Posted in the app. The Sheet still says Ready.
+      p51.status = 'Posted';
+      p51.postedLink = 'https://www.pinterest.com/pin/demo-live/';
+      window.CreatorApp.refresh();
+      const bannerAfterAppEdit = Boolean(document.getElementById('sheetUpdateBanner'));
 
       return {
         beforeText,
-        hasReviewBefore,
         p39Title: p39?.title,
         p39Notes: p39?.notes,
         p39Status: p39?.status,
@@ -392,22 +391,24 @@ async function runChromeE2E(chromeBin) {
         postCount: window.CreatorApp.state.posts.length,
         afterText,
         hasAddAfter,
-        hasReviewAfter,
-        previewModalOpen
+        bannerAfterAppEdit,
+        p51Status: p51.status,
+        p51Link: p51.postedLink
       };
     })()`);
 
     assert.ok(s2.beforeText.includes('1 new post from your calendar'), `Expected new-post row (got: ${s2.beforeText})`);
-    assert.ok(s2.beforeText.includes('1 post changed in the Sheet'), `Expected separate changed-post row (got: ${s2.beforeText})`);
-    assert.equal(s2.hasReviewBefore, true);
+    assert.ok(!/changed/i.test(s2.beforeText), `Banner must not mention changed posts (got: ${s2.beforeText})`);
     assert.equal(s2.hasP51, true, 'New row p51 must be added');
     assert.equal(s2.postCount, 2);
     assert.equal(s2.p39Title, 'Local Original Slippers', 'Existing post title must NOT be touched by Add them');
     assert.equal(s2.p39Notes, 'Keep local notes safe', 'Existing post notes must NOT be touched by Add them');
     assert.equal(s2.p39Status, 'Draft', 'Existing post status must NOT be touched by Add them');
     assert.equal(s2.hasAddAfter, false, 'New-post row should disappear once added');
-    assert.equal(s2.hasReviewAfter, true, 'Changed-post Review line must remain visible');
-    assert.equal(s2.previewModalOpen, true, 'Tapping Review must open existing Sheet Import preview modal');
+    assert.equal(s2.afterText, '', 'Banner must clear once the new post is added');
+    assert.equal(s2.bannerAfterAppEdit, false, 'Marking a post Posted in the app must NOT show the banner');
+    assert.equal(s2.p51Status, 'Posted');
+    assert.equal(s2.p51Link, 'https://www.pinterest.com/pin/demo-live/');
 
     // =========================================================================
     // SCENARIO 3: Deleted post stays deleted and does NOT count as new
@@ -445,10 +446,13 @@ async function runChromeE2E(chromeBin) {
       fetchedAt: '2026-12-27T18:15:00.000Z',
       rows: [
         makeRow(2, 'p60', '2027-01-02', 'New Post 60'),
-        makeRow(3, 'p61', '2027-01-03', 'New Post 61')
+        makeRow(3, 'p61', '2027-01-03', 'New Post 61'),
+        makeRow(5, 'p59', '2027-01-01', 'Already In App')
       ]
     };
-    await seedAccount([]);
+    await seedAccount([
+      { id: 'p59', sheetId: 'p59', title: 'Already In App', date: '2027-01-01', platform: 'Pinterest', status: 'Ready', postTypeId: 'regular', isSample: false }
+    ]);
     await navigateAndWait();
 
     const beforeDismiss = await evalJs(`Boolean(document.getElementById('sheetUpdateBanner'))`);
@@ -457,6 +461,14 @@ async function runChromeE2E(chromeBin) {
     await evalJs(`document.getElementById('sheetBannerDismissBtn').click()`);
     const rightAfterDismiss = await evalJs(`Boolean(document.getElementById('sheetUpdateBanner'))`);
     assert.equal(rightAfterDismiss, false, 'Banner should hide immediately on Not now');
+
+    // Editing an existing post in the app must not bring back a dismissed banner
+    const afterAppEdit = await evalJs(`(async () => {
+      window.CreatorApp.state.posts.find((p) => p.id === 'p59').status = 'Posted';
+      await window.CreatorApp.sheetChecker.checkSheetQuietly({ force: true });
+      return Boolean(document.getElementById('sheetUpdateBanner'));
+    })()`);
+    assert.equal(afterAppEdit, false, 'Dismissed banner must stay hidden after an app edit');
 
     // Reload with SAME Sheet rows -> must STAY hidden!
     await navigateAndWait();

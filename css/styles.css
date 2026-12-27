@@ -4521,11 +4521,6 @@ a {
   flex-wrap: wrap;
 }
 
-.sheet-update-row + .sheet-update-row {
-  padding-top: 8px;
-  border-top: 1px dashed rgba(116, 191, 224, 0.55);
-}
-
 .sheet-update-text {
   font-size: 0.9rem;
   font-weight: 700;

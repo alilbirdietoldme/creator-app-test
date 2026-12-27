@@ -4294,19 +4294,13 @@
     };
   }
 
+  // New rows only: a changed row can simply mean Ana edited that post in the app.
   function buildSheetNoticeSignature(plan) {
     if (!plan || !plan.ok) return '';
     const newPart = (plan.newItems || [])
       .map((item) => ({ id: item.id, post: stableSheetPostFingerprint(item.post) }))
       .sort((a, b) => String(a.id).localeCompare(String(b.id)));
-    const changedPart = (plan.changedItems || [])
-      .map((item) => ({
-        id: item.id,
-        changedFields: (item.changedFields || []).slice().sort(),
-        post: stableSheetPostFingerprint(item.post)
-      }))
-      .sort((a, b) => String(a.id).localeCompare(String(b.id)));
-    return JSON.stringify({ n: newPart, c: changedPart });
+    return newPart.length ? JSON.stringify({ n: newPart }) : '';
   }
 
   function getDismissedSheetSig() {
@@ -4351,8 +4345,9 @@
     }
 
     const newCount = livePlan.newItems.length;
-    const changedCount = livePlan.changedItems.length;
-    if (newCount === 0 && changedCount === 0) {
+    // Only new posts show here. The importer can't yet tell a Sheet edit from an app edit,
+    // so changes to existing posts stay behind the manual "Import from Sheet" button.
+    if (newCount === 0) {
       slot.innerHTML = '';
       return;
     }
@@ -4364,8 +4359,8 @@
     }
 
     const newBtnLabel = newCount === 1 ? 'Add it' : 'Add them';
-    const newRowHTML = newCount > 0
-      ? `
+    slot.innerHTML = `
+      <aside class="sheet-update-banner" id="sheetUpdateBanner" role="status" aria-live="polite">
         <div class="sheet-update-row sheet-update-row-new">
           <div class="sheet-update-text">
             <strong>${newCount} new ${newCount === 1 ? 'post' : 'posts'}</strong> from your calendar. Add ${newCount === 1 ? 'it' : 'them'}?
@@ -4375,27 +4370,6 @@
             <button type="button" class="btn btn-soft btn-sm" id="sheetBannerDismissBtn" data-action="sheet-dismiss">Not now</button>
           </div>
         </div>
-      `
-      : '';
-
-    const changedRowHTML = changedCount > 0
-      ? `
-        <div class="sheet-update-row sheet-update-row-changed">
-          <div class="sheet-update-text">
-            <strong>${changedCount} ${changedCount === 1 ? 'post' : 'posts'}</strong> changed in the Sheet.
-          </div>
-          <div class="sheet-update-actions">
-            <button type="button" class="btn btn-blue-soft btn-sm" id="sheetBannerReviewBtn" data-action="sheet-review-changed">Review</button>
-            ${newCount === 0 ? `<button type="button" class="btn btn-soft btn-sm" id="sheetBannerDismissBtn" data-action="sheet-dismiss">Not now</button>` : ''}
-          </div>
-        </div>
-      `
-      : '';
-
-    slot.innerHTML = `
-      <aside class="sheet-update-banner" id="sheetUpdateBanner" role="status" aria-live="polite">
-        ${newRowHTML}
-        ${changedRowHTML}
       </aside>
     `;
 
@@ -4429,18 +4403,6 @@
         } finally {
           sheetAddNewInFlight = false;
         }
-      });
-    }
-
-    const reviewBtn = document.getElementById('sheetBannerReviewBtn');
-    if (reviewBtn) {
-      reviewBtn.addEventListener('click', () => {
-        const latestPlan = getLiveSheetPlan();
-        if (!latestPlan) {
-          renderSheetBannerSlot();
-          return;
-        }
-        openSheetImportPreviewModal(latestPlan);
       });
     }
 
