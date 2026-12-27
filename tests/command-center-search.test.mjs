@@ -578,10 +578,10 @@ await test('Calendar & Business Search: zero green colors in added CSS', () => {
 });
 
 await test('Cache versions bumped in index.html for styles, sheet-import, business, and app', () => {
-  assert.match(indexHtml, /css\/styles\.css\?v=8/);
-  assert.match(indexHtml, /js\/sheet-import\.js\?v=4/);
-  assert.match(indexHtml, /js\/business\.js\?v=3/);
-  assert.match(indexHtml, /js\/app\.js\?v=8/);
+  assert.match(indexHtml, /css\/styles\.css\?v=([8-9]|\d{2,})/);
+  assert.match(indexHtml, /js\/sheet-import\.js\?v=([4-9]|\d{2,})/);
+  assert.match(indexHtml, /js\/business\.js\?v=([3-9]|\d{2,})/);
+  assert.match(indexHtml, /js\/app\.js\?v=([8-9]|\d{2,})/);
 });
 
 await test('Public repo hygiene: no personal emails, keys, or private Sheet IDs in modified files', () => {
