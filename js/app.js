@@ -211,10 +211,12 @@
 
     const mount = document.getElementById('mainContent');
     const scrubberHost = document.getElementById('scrubberHost');
+    const brollHost = document.getElementById('brollHost');
     if (!mount) return;
 
     if (ui.view === 'scrubber') {
       mount.hidden = true;
+      if (brollHost) brollHost.hidden = true;
       if (scrubberHost) {
         ensureScrubberIframe(scrubberHost);
         scrubberHost.hidden = false;
@@ -222,9 +224,22 @@
       return;
     }
 
+    if (ui.view === 'broll') {
+      mount.hidden = true;
+      if (scrubberHost) scrubberHost.hidden = true;
+      if (brollHost) {
+        ensureBrollIframe(brollHost);
+        brollHost.hidden = false;
+        postCalendarPostsToBroll();
+      }
+      return;
+    }
+
     mount.hidden = false;
-    if (scrubberHost) {
-      scrubberHost.hidden = true;
+    if (scrubberHost) scrubberHost.hidden = true;
+    if (brollHost) {
+      brollHost.hidden = true;
+      postCalendarPostsToBroll();
     }
 
     if (ui.view === 'today') {
@@ -235,8 +250,6 @@
       window.BusinessTools.renderCollabsView(mount);
     } else if ((ui.view === 'ideas' || ui.view === 'ideas-drawer') && window.BusinessTools) {
       window.BusinessTools.renderIdeasBankView(mount);
-    } else if (ui.view === 'broll' && window.BusinessTools) {
-      window.BusinessTools.renderBrollView(mount);
     } else if (ui.view === 'boards' && window.BusinessTools) {
       window.BusinessTools.renderBoardsView(mount);
     } else if (ui.view === 'results' && window.BusinessTools) {
@@ -251,7 +264,46 @@
   }
 
   const COMMENT_SCRUBBER_URL = 'https://comment-scrubber.cloud.run';
+  const BROLL_BANK_URL = 'https://comment-scrubber.cloud.run/broll';
   let scrubberIframeMounted = false;
+  let brollIframeMounted = false;
+
+  function getTargetOrigin(urlStr) {
+    try {
+      return new URL(urlStr, window.location.href).origin;
+    } catch {
+      return window.location.origin;
+    }
+  }
+
+  function postCalendarPostsToBroll() {
+    const frame = document.getElementById('brollEmbedFrame');
+    if (!frame || !frame.contentWindow) return;
+    const posts = (appState.posts || [])
+      .filter((p) => p && !p.deletedAt && p.title)
+      .map((p) => ({
+        id: String(p.id || ''),
+        title: String(p.title || '').trim(),
+        date: String(p.date || ''),
+        platform: String(p.platform || '')
+      }))
+      .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    try {
+      frame.contentWindow.postMessage(
+        { type: 'birdie:calendar-posts', posts },
+        getTargetOrigin(BROLL_BANK_URL)
+      );
+    } catch {
+      // ignore if frame not ready yet
+    }
+  }
+
+  window.addEventListener('message', (event) => {
+    if (event.origin !== getTargetOrigin(BROLL_BANK_URL)) return;
+    if (event.data && event.data.type === 'birdie:request-calendar-posts') {
+      postCalendarPostsToBroll();
+    }
+  });
 
   function ensureScrubberIframe(host) {
     if (scrubberIframeMounted && host.querySelector('#scrubberEmbedFrame')) {
@@ -290,6 +342,51 @@
     frame.title = 'Comment Scrubber';
     frame.setAttribute('allow', 'clipboard-read; clipboard-write; identity-credentials-get');
     frame.loading = 'eager';
+
+    card.appendChild(frame);
+    wrap.appendChild(head);
+    wrap.appendChild(card);
+    host.appendChild(wrap);
+  }
+
+  function ensureBrollIframe(host) {
+    if (brollIframeMounted && host.querySelector('#brollEmbedFrame')) {
+      return;
+    }
+    brollIframeMounted = true;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'scrubber-view';
+
+    const head = document.createElement('div');
+    head.className = 'scrubber-view-head';
+
+    const title = document.createElement('h1');
+    title.className = 'scrubber-view-title';
+    title.textContent = 'B-roll Library';
+
+    const openBackup = document.createElement('a');
+    openBackup.id = 'brollBackupTabLink';
+    openBackup.className = 'btn btn-soft btn-sm scrubber-backup-link';
+    openBackup.href = BROLL_BANK_URL;
+    openBackup.target = '_blank';
+    openBackup.rel = 'noopener noreferrer';
+    openBackup.textContent = 'Open in its own tab \u2197';
+
+    head.appendChild(title);
+    head.appendChild(openBackup);
+
+    const card = document.createElement('div');
+    card.className = 'scrubber-embed-card';
+
+    const frame = document.createElement('iframe');
+    frame.id = 'brollEmbedFrame';
+    frame.className = 'scrubber-iframe';
+    frame.src = BROLL_BANK_URL;
+    frame.title = 'Birdie B-Roll Bank';
+    frame.setAttribute('allow', 'clipboard-read; clipboard-write; identity-credentials-get');
+    frame.loading = 'eager';
+    frame.addEventListener('load', () => postCalendarPostsToBroll());
 
     card.appendChild(frame);
     wrap.appendChild(head);

@@ -3836,11 +3836,13 @@ a {
    Persistent Comment Scrubber Host (Vintage Stationery Tokens)
    ========================================================================== */
 .main-content[hidden],
-.scrubber-host[hidden] {
+.scrubber-host[hidden],
+.broll-host[hidden] {
   display: none !important;
 }
 
-.scrubber-host {
+.scrubber-host,
+.broll-host {
   padding: 18px 24px 32px;
   max-width: 1280px;
   width: 100%;
@@ -3891,7 +3893,8 @@ a {
 }
 
 @media (max-width: 720px) {
-  .scrubber-host {
+  .scrubber-host,
+  .broll-host {
     padding: 10px 8px 92px;
   }
 
