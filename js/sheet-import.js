@@ -585,13 +585,17 @@
    * Applies an approved import plan to appState in-place:
    * - Re-runs `planImport(appState, plan.payload)` against LIVE `appState` so
    *   any newly synced app-only fields (metrics/attachments) are preserved.
-   * - If the live diff changed since the preview opened, returns
+   * - When `opts.newOnly` is true: appends ONLY `freshPlan.newItems` without
+   *   touching existing posts, changed posts, missing flags, or deleted tombstones,
+   *   and is idempotent against rapid duplicate taps.
+   * - Otherwise, if the live diff changed since the preview opened, returns
    *   `{ ok: false, stale: true, freshPlan }` so the UI shows the updated preview.
    * - Items in `deletedInAppItems` are NOT restored unless explicitly included
    *   in `opts.restoreDeletedIds`.
    */
   function applyImportPlan(appState, plan, opts) {
     const options = opts || {};
+    const newOnly = Boolean(options.newOnly);
     const S = window.Storage;
     if (!appState || !plan || !plan.ok || !plan.payload) {
       return { ok: false, error: (plan && plan.error) || 'Missing valid import plan.' };
@@ -603,7 +607,7 @@
       return { ok: false, error: freshPlan.error };
     }
 
-    if (plan.fingerprint && freshPlan.fingerprint !== plan.fingerprint) {
+    if (!newOnly && plan.fingerprint && freshPlan.fingerprint !== plan.fingerprint) {
       return {
         ok: false,
         stale: true,
@@ -612,13 +616,19 @@
       };
     }
 
-    const restoreSet = new Set(Array.isArray(options.restoreDeletedIds) ? options.restoreDeletedIds : []);
-    const toRestore = freshPlan.deletedInAppItems.filter((item) => restoreSet.has(item.id));
+    const restoreSet = newOnly
+      ? new Set()
+      : new Set(Array.isArray(options.restoreDeletedIds) ? options.restoreDeletedIds : []);
+    const toRestore = newOnly
+      ? []
+      : freshPlan.deletedInAppItems.filter((item) => restoreSet.has(item.id));
+    const changedToApply = newOnly ? [] : freshPlan.changedItems;
+    const missingToApply = newOnly ? [] : freshPlan.missingFromSheet;
 
     const totalChanges = freshPlan.newItems.length
-      + freshPlan.changedItems.length
+      + changedToApply.length
       + toRestore.length
-      + freshPlan.missingFromSheet.filter((m) => !m.alreadyFlagged).length;
+      + missingToApply.filter((m) => !m.alreadyFlagged).length;
 
     if (totalChanges === 0) {
       return {
@@ -626,7 +636,7 @@
         added: 0,
         updated: 0,
         restored: 0,
-        flaggedMissing: freshPlan.missingFromSheet.length,
+        flaggedMissing: newOnly ? 0 : freshPlan.missingFromSheet.length,
         skipped: freshPlan.skippedItems.length,
         unchanged: freshPlan.unchangedItems.length
       };
@@ -649,31 +659,35 @@
     const prevDeletedSnapshot = JSON.parse(JSON.stringify((appState.meta && appState.meta.deletedItems) || {}));
     const nowIso = new Date().toISOString();
 
-    // Update changed posts in place (built from freshPlan so live metrics/attachments stay intact).
-    const changedById = Object.create(null);
-    freshPlan.changedItems.forEach((item) => {
-      changedById[item.existingId] = Object.assign({}, item.post, { updatedAt: nowIso });
-    });
+    if (!newOnly) {
+      // Update changed posts in place (built from freshPlan so live metrics/attachments stay intact).
+      const changedById = Object.create(null);
+      changedToApply.forEach((item) => {
+        changedById[item.existingId] = Object.assign({}, item.post, { updatedAt: nowIso });
+      });
 
-    const missingById = Object.create(null);
-    freshPlan.missingFromSheet.forEach((item) => {
-      missingById[item.id] = true;
-    });
+      const missingById = Object.create(null);
+      missingToApply.forEach((item) => {
+        missingById[item.id] = true;
+      });
 
-    appState.posts = (appState.posts || []).map((p) => {
-      if (!p) return p;
-      if (changedById[p.id]) {
-        return changedById[p.id];
-      }
-      if (missingById[p.id]) {
-        return Object.assign({}, p, {
-          missingFromSheet: true,
-          missingFromSheetAt: p.missingFromSheetAt || nowIso,
-          updatedAt: p.missingFromSheet ? p.updatedAt : nowIso
-        });
-      }
-      return p;
-    });
+      appState.posts = (appState.posts || []).map((p) => {
+        if (!p) return p;
+        if (changedById[p.id]) {
+          return changedById[p.id];
+        }
+        if (missingById[p.id]) {
+          return Object.assign({}, p, {
+            missingFromSheet: true,
+            missingFromSheetAt: p.missingFromSheetAt || nowIso,
+            updatedAt: p.missingFromSheet ? p.updatedAt : nowIso
+          });
+        }
+        return p;
+      });
+    } else if (!Array.isArray(appState.posts)) {
+      appState.posts = [];
+    }
 
     // Append new posts from Sheet.
     freshPlan.newItems.forEach((item) => {
@@ -706,9 +720,9 @@
     return {
       ok: true,
       added: freshPlan.newItems.length,
-      updated: freshPlan.changedItems.length,
+      updated: changedToApply.length,
       restored: toRestore.length,
-      flaggedMissing: freshPlan.missingFromSheet.length,
+      flaggedMissing: newOnly ? 0 : missingToApply.length,
       skipped: freshPlan.skippedItems.length,
       unchanged: freshPlan.unchangedItems.length
     };

@@ -4498,5 +4498,75 @@ a {
   }
 }
 
+/* ==========================================================================
+   Quiet Google Sheet Update Banner (Today & Calendar)
+   ========================================================================== */
+.sheet-update-banner {
+  background: var(--color-blue-wash);
+  border: 1.5px solid var(--color-blue);
+  border-radius: var(--radius-md);
+  padding: 11px 14px;
+  margin-bottom: 14px;
+  box-shadow: var(--shadow-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
 
+.sheet-update-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
 
+.sheet-update-text {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--color-brown-dark);
+  line-height: 1.35;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.sheet-update-text strong {
+  color: var(--color-blue-deep);
+  font-weight: 800;
+}
+
+.sheet-update-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.sheet-update-actions .btn {
+  min-height: 40px;
+  padding: 6px 13px;
+}
+
+@media (max-width: 560px) {
+  .sheet-update-banner {
+    padding: 11px 12px;
+  }
+
+  .sheet-update-row {
+    align-items: stretch;
+  }
+
+  .sheet-update-text {
+    flex-basis: 100%;
+  }
+
+  .sheet-update-actions {
+    width: 100%;
+  }
+
+  .sheet-update-actions .btn {
+    flex: 1 1 auto;
+    min-height: 42px;
+  }
+}
