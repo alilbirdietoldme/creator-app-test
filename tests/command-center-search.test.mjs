@@ -468,6 +468,85 @@ async function runChromeE2E(chromeBin) {
     assert.ok(mobileCheck.clearHeight >= 40, `Clear button height must be >= 40px (got ${mobileCheck.clearHeight})`);
     assert.ok(mobileCheck.copyHeight >= 40, `Copy link button height must be >= 40px (got ${mobileCheck.copyHeight})`);
     assert.ok(mobileCheck.openHeight >= 40, `Open pack button height must be >= 40px (got ${mobileCheck.openHeight})`);
+
+    // 7. Verify phone IME composition (CDP Input.imeSetComposition) at 390px on ALL FIVE search boxes
+    await evalJs(`(() => {
+      const app = window.CreatorApp;
+      app.state.ideas = [
+        { id: 'i_sleek', title: 'SleekEZ brush demo', hook: 'Watch this hair lift right off', pillar: 'Real Life & Reinvention', tags: ['sleekez'] },
+        { id: 'i_other', title: 'Morning tea routine', hook: 'Quiet start', pillar: 'Real Life & Reinvention', tags: ['morning'] }
+      ];
+      app.state.collabs.push({ id: 'c_sleek', brand: 'SleekEZ', product: 'Grooming Brush', stage: 'Offer', notes: 'Pet brush' });
+      app.state.boards.push({ id: 'b_sleek', board: 'Hooks I Love', title: 'SleekEZ Cover Inspo', note: 'Clean thumbnail', link: '' });
+      app.state.posts.push({
+        id: 'p_sleek',
+        isSample: false,
+        date: window.Storage.addDays(new Date(), 3),
+        title: 'SleekEZ White Shirt',
+        platform: 'TikTok',
+        platformRaw: 'TikTok',
+        postTypeId: 'regular',
+        pillar: 'Real Life & Reinvention',
+        status: 'Ready',
+        productBrand: 'SleekEZ'
+      });
+      // Reset calendar search from previous step
+      app.ui.filters.query = '';
+      window.Storage.saveState(app.state, { skipSync: true });
+      return true;
+    })()`);
+
+    const searchBoxes = [
+      { view: 'calendar', inputId: 'calendarSearchInput', clearId: 'calSearchClearBtn' },
+      { view: 'collabs', inputId: 'collabSearchInput', clearId: 'collabSearchClearBtn' },
+      { view: 'ideas', inputId: 'ideaSearchInput', clearId: 'clearIdeaFiltersBtn' },
+      { view: 'boards', inputId: 'boardSearchInput', clearId: 'boardSearchClearBtn' },
+      { view: 'results', inputId: 'resultsSearchInput', clearId: 'resultsSearchClearBtn' }
+    ];
+
+    const imeSteps = ['s', 'sl', 'sle', 'slee', 'sleek', 'sleeke', 'sleekez'];
+    for (const box of searchBoxes) {
+      await evalJs(`(() => {
+        window.CreatorApp.switchView(${JSON.stringify(box.view)});
+        const inp = document.getElementById(${JSON.stringify(box.inputId)});
+        inp.value = '';
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.focus();
+        window.__imeTargetEl = inp;
+        return Boolean(inp);
+      })()`);
+
+      for (const partial of imeSteps) {
+        await cdp('Input.imeSetComposition', {
+          text: partial,
+          selectionStart: partial.length,
+          selectionEnd: partial.length
+        });
+      }
+      await cdp('Input.insertText', { text: 'sleekez' });
+
+      const imeRes = await evalJs(`(() => {
+        const inp = document.getElementById(${JSON.stringify(box.inputId)});
+        return {
+          sameNode: inp === window.__imeTargetEl,
+          focused: document.activeElement === inp,
+          value: inp ? inp.value : null
+        };
+      })()`);
+
+      assert.equal(imeRes.sameNode, true, `${box.view} (${box.inputId}) must NOT rebuild the search input during IME composition`);
+      assert.equal(imeRes.focused, true, `${box.view} (${box.inputId}) must keep focus during IME composition`);
+      assert.equal(imeRes.value, 'sleekez', `${box.view} (${box.inputId}) IME composition must produce exact "sleekez" (got ${JSON.stringify(imeRes.value)})`);
+
+      // Also verify Clear button empties input without throwing
+      const clearedVal = await evalJs(`(() => {
+        const clr = document.getElementById(${JSON.stringify(box.clearId)});
+        if (clr) clr.click();
+        const inp = document.getElementById(${JSON.stringify(box.inputId)});
+        return inp ? inp.value : null;
+      })()`);
+      assert.equal(clearedVal, '', `${box.view} Clear button must empty ${box.inputId}`);
+    }
   } finally {
     try {
       ws && ws.close();
