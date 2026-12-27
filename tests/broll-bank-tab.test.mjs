@@ -254,6 +254,50 @@ async function runBrollCdpTest(chromeBin) {
     assert.equal(result.nameStillThere, draftName, 'Half-filled clip name must survive sync and tab switches');
     assert.equal(result.notesStillThere, draftNotes, 'Half-filled clip notes must survive sync and tab switches');
     assert.ok(result.receivedPostCount >= 0, 'B-roll iframe should receive Calendar posts via postMessage');
+
+    // 4. Old Clips access: hidden for sample-only state.broll; visible & readable for non-sample clips without deleting state.broll
+    const oldClipsResult = await evalJs(`(() => {
+      const btn = document.getElementById('brollOldClipsBtn');
+      const hiddenWhenOnlySample = Boolean(btn && btn.hidden);
+
+      window.CreatorApp.state.broll.push({
+        id: 'old_real_1',
+        isSample: false,
+        description: 'Kitchen coffee pour take 1',
+        fileLocation: 'iPhone Favorites / Morning',
+        tags: ['coffee', 'morning'],
+        used: false
+      });
+      window.CreatorApp.refresh();
+
+      const visibleWithReal = Boolean(btn && !btn.hidden);
+      const btnLabel = btn ? btn.textContent : '';
+      btn.click();
+
+      const modalText = document.getElementById('modalRoot').textContent || '';
+      document.getElementById('doneOldBrollBtn').click();
+
+      const f = document.getElementById('brollEmbedFrame');
+      return {
+        hiddenWhenOnlySample,
+        visibleWithReal,
+        btnLabel,
+        modalHasClip: modalText.includes('Kitchen coffee pour take 1') && modalText.includes('iPhone Favorites / Morning'),
+        stateStillHasOldClip: window.CreatorApp.state.broll.some((b) => b.id === 'old_real_1'),
+        sameFrameAfterModal: f === window.__initialBrollFrame,
+        loadCountAfterModal: f.contentWindow.__brollLoadCount,
+        draftStillIntact: f.contentDocument.getElementById('clipNameDraft').value === ${JSON.stringify(draftName)}
+      };
+    })()`);
+
+    assert.equal(oldClipsResult.hiddenWhenOnlySample, true, 'Old clips button must stay hidden when only sample clips exist');
+    assert.equal(oldClipsResult.visibleWithReal, true, 'Old clips button must show when non-sample state.broll clips exist');
+    assert.equal(oldClipsResult.btnLabel, 'Old clips (1)');
+    assert.equal(oldClipsResult.modalHasClip, true, 'Old clips modal must display saved non-sample clip details');
+    assert.equal(oldClipsResult.stateStillHasOldClip, true, 'state.broll must NOT be deleted');
+    assert.equal(oldClipsResult.sameFrameAfterModal, true, 'Opening Old clips modal must not rebuild B-roll iframe');
+    assert.equal(oldClipsResult.loadCountAfterModal, 1, 'Opening Old clips modal must not reload B-roll iframe');
+    assert.equal(oldClipsResult.draftStillIntact, true, 'Draft inside B-roll iframe must survive opening Old clips modal');
   } finally {
     try { ws?.close(); } catch {}
     try { chrome.kill('SIGKILL'); } catch {}

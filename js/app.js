@@ -229,6 +229,7 @@
       if (scrubberHost) scrubberHost.hidden = true;
       if (brollHost) {
         ensureBrollIframe(brollHost);
+        updateOldBrollClipsButton();
         brollHost.hidden = false;
         postCalendarPostsToBroll();
       }
@@ -274,6 +275,102 @@
     } catch {
       return window.location.origin;
     }
+  }
+
+  function getOldNonSampleBrollClips() {
+    return (appState.broll || []).filter((b) => b && !b.isSample && !b.deletedAt);
+  }
+
+  function updateOldBrollClipsButton() {
+    const btn = document.getElementById('brollOldClipsBtn');
+    if (!btn) return;
+    const oldClips = getOldNonSampleBrollClips();
+    if (oldClips.length > 0) {
+      btn.textContent = `Old clips (${oldClips.length})`;
+      btn.hidden = false;
+    } else {
+      btn.hidden = true;
+    }
+  }
+
+  function openOldBrollClipsModal() {
+    const oldClips = getOldNonSampleBrollClips();
+    const modalRoot = document.getElementById('modalRoot');
+    if (!modalRoot) return;
+
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop" id="oldBrollBackdrop" role="dialog" aria-modal="true" aria-labelledby="oldBrollTitle">
+        <div class="modal-panel">
+          <div class="modal-header">
+            <div>
+              <h2 class="modal-title" id="oldBrollTitle">Old B-roll Clips (${oldClips.length})</h2>
+              <p class="modal-sub" style="margin:2px 0 0;font-size:0.84rem;color:var(--color-brown-mid);">
+                Saved earlier in Command Center. Nothing here is deleted — copy any details into Birdie B-Roll Bank whenever you like.
+              </p>
+            </div>
+            <button type="button" class="btn-icon" id="closeOldBrollBtn" aria-label="Close old clips">&times;</button>
+          </div>
+          <div class="modal-body">
+            ${
+              oldClips.length
+                ? `<div class="old-broll-list">
+                    ${oldClips
+                      .map(
+                        (clip, idx) => `
+                      <article class="old-broll-item">
+                        <div class="old-broll-item-main">
+                          <div class="old-broll-item-title">${S.escapeHTML(clip.description || 'Untitled clip')}</div>
+                          <div class="old-broll-item-meta">
+                            Location: <strong>${S.escapeHTML(clip.fileLocation || 'Not specified')}</strong>
+                            &middot; ${clip.used ? 'Used' : 'Unused'}
+                          </div>
+                          ${
+                            Array.isArray(clip.tags) && clip.tags.length
+                              ? `<div class="old-broll-item-tags">${clip.tags.map((t) => `<span class="pill-tag pill-platform">#${S.escapeHTML(t)}</span>`).join('')}</div>`
+                              : ''
+                          }
+                        </div>
+                        <button type="button" class="btn btn-soft btn-sm" data-copy-old-broll="${idx}">Copy info</button>
+                      </article>
+                    `
+                      )
+                      .join('')}
+                  </div>`
+                : '<p style="margin:0;color:var(--color-brown-mid);">No old B-roll clips saved.</p>'
+            }
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-primary" id="doneOldBrollBtn">Done</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const close = () => { modalRoot.innerHTML = ''; };
+    document.getElementById('closeOldBrollBtn').addEventListener('click', close);
+    document.getElementById('doneOldBrollBtn').addEventListener('click', close);
+    document.getElementById('oldBrollBackdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'oldBrollBackdrop') close();
+    });
+
+    modalRoot.querySelectorAll('[data-copy-old-broll]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const clip = oldClips[Number(btn.dataset.copyOldBroll)];
+        if (!clip) return;
+        const lines = [
+          clip.description || '',
+          clip.fileLocation ? `Location: ${clip.fileLocation}` : '',
+          Array.isArray(clip.tags) && clip.tags.length ? `Tags: ${clip.tags.join(', ')}` : '',
+          clip.used ? 'Status: Used' : 'Status: Unused'
+        ].filter(Boolean).join('\n');
+        try {
+          await navigator.clipboard.writeText(lines);
+          showToast('Copied old clip details!');
+        } catch {
+          showToast('Could not copy automatically — select text to copy.', { warn: true });
+        }
+      });
+    });
   }
 
   function postCalendarPostsToBroll() {
@@ -365,6 +462,16 @@
     title.className = 'scrubber-view-title';
     title.textContent = 'B-roll Library';
 
+    const actions = document.createElement('div');
+    actions.className = 'scrubber-head-actions';
+
+    const oldClipsBtn = document.createElement('button');
+    oldClipsBtn.type = 'button';
+    oldClipsBtn.id = 'brollOldClipsBtn';
+    oldClipsBtn.className = 'btn btn-soft btn-sm scrubber-backup-link';
+    oldClipsBtn.hidden = true;
+    oldClipsBtn.addEventListener('click', openOldBrollClipsModal);
+
     const openBackup = document.createElement('a');
     openBackup.id = 'brollBackupTabLink';
     openBackup.className = 'btn btn-soft btn-sm scrubber-backup-link';
@@ -373,8 +480,10 @@
     openBackup.rel = 'noopener noreferrer';
     openBackup.textContent = 'Open in its own tab \u2197';
 
+    actions.appendChild(oldClipsBtn);
+    actions.appendChild(openBackup);
     head.appendChild(title);
-    head.appendChild(openBackup);
+    head.appendChild(actions);
 
     const card = document.createElement('div');
     card.className = 'scrubber-embed-card';
@@ -392,6 +501,8 @@
     wrap.appendChild(head);
     wrap.appendChild(card);
     host.appendChild(wrap);
+
+    updateOldBrollClipsButton();
   }
 
   function buildCollabCalChipHTML(collab) {
