@@ -28,6 +28,7 @@
   // Ephemeral filter state for Phase 2 views
   const bUI = {
     dragCollabId: null,
+    collabSearch: '',
     ideaSearch: '',
     ideaPillar: '',
     ideaTag: '',
@@ -35,8 +36,27 @@
     brollUsedFilter: 'all', // 'all' | 'unused' | 'used'
     brollTag: '',
     activeBoard: 'all',
-    resultsFilter: 'all' // 'all' | 'entered' | 'missing'
+    boardSearch: '',
+    resultsFilter: 'all', // 'all' | 'entered' | 'missing'
+    resultsSearch: ''
   };
+
+  function escapeRegex(str) {
+    return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function textMatchesWords(fields, rawQuery) {
+    const q = String(rawQuery || '').trim().toLowerCase();
+    if (!q) return true;
+    const words = q.split(/\s+/).filter(Boolean);
+    const hay = fields.filter(Boolean).join(' ').toLowerCase();
+    return words.every((w) => {
+      if (/^[a-z0-9]/i.test(w)) {
+        return new RegExp(`(?:^|[^a-z0-9])${escapeRegex(w)}`, 'i').test(hay);
+      }
+      return hay.includes(w);
+    });
+  }
 
   function getApp() {
     return window.CreatorApp;
@@ -94,6 +114,9 @@
     const app = getApp();
     const state = app.state;
     const alerts = getActiveCollabAlerts(state);
+    const matchingCollabs = (state.collabs || []).filter((c) =>
+      textMatchesWords([c.brand, c.product, c.stage, c.contact, c.deliverables, c.notes, c.commission, c.dueDate], bUI.collabSearch)
+    );
 
     const alertsHTML = alerts.length
       ? `
@@ -129,10 +152,25 @@
 
       ${alertsHTML}
 
+      <section class="calendar-toolbar">
+        <div class="cc-search-row">
+          <input
+            type="search"
+            class="input cc-search-input"
+            id="collabSearchInput"
+            placeholder="Search brand, product, stage, contact, or notes..."
+            value="${S.escapeHTML(bUI.collabSearch)}"
+            aria-label="Search brand collabs"
+          />
+          <button type="button" class="btn btn-soft cal-search-clear-btn ${bUI.collabSearch.trim() ? '' : 'hidden'}" id="collabSearchClearBtn">Clear</button>
+          <span class="cal-hint">${matchingCollabs.length} collab${matchingCollabs.length === 1 ? '' : 's'}</span>
+        </div>
+      </section>
+
       <div class="collab-board-scroll">
         <div class="collab-board">
           ${COLLAB_STAGES.map((stage) => {
-            const cards = state.collabs.filter((c) => c.stage === stage);
+            const cards = matchingCollabs.filter((c) => c.stage === stage);
             return `
               <section class="collab-col" data-collab-stage="${S.escapeHTML(stage)}" aria-label="${S.escapeHTML(stage)} stage">
                 <header class="collab-col-head">
@@ -176,7 +214,7 @@
                             `;
                           })
                           .join('')
-                      : `<div class="collab-empty-col">Drop card here</div>`
+                      : `<div class="collab-empty-col">${bUI.collabSearch.trim() ? 'No matches' : 'Drop card here'}</div>`
                   }
                 </div>
               </section>
@@ -187,6 +225,25 @@
     `;
 
     document.getElementById('newCollabBtn').addEventListener('click', () => openCollabModal(null));
+    const collabSearchInp = document.getElementById('collabSearchInput');
+    if (collabSearchInp) {
+      collabSearchInp.addEventListener('input', () => {
+        bUI.collabSearch = collabSearchInp.value;
+        renderCollabsView(mount);
+        const nextInp = document.getElementById('collabSearchInput');
+        if (nextInp) {
+          nextInp.focus();
+          nextInp.setSelectionRange(nextInp.value.length, nextInp.value.length);
+        }
+      });
+    }
+    const collabClearBtn = document.getElementById('collabSearchClearBtn');
+    if (collabClearBtn) {
+      collabClearBtn.addEventListener('click', () => {
+        bUI.collabSearch = '';
+        renderCollabsView(mount);
+      });
+    }
 
     mount.querySelectorAll('[data-open-collab]').forEach((el) => {
       el.addEventListener('click', () => openCollabModal(el.dataset.openCollab));
@@ -418,12 +475,10 @@
       new Set(state.ideas.flatMap((i) => (Array.isArray(i.tags) ? i.tags : [])))
     ).sort();
 
-    const q = bUI.ideaSearch.trim().toLowerCase();
+    const q = bUI.ideaSearch.trim();
     const filtered = state.ideas.filter((idea) => {
-      const titleText = (idea.title || idea.text || '').toLowerCase();
-      const hookText = (idea.hook || '').toLowerCase();
       const tags = Array.isArray(idea.tags) ? idea.tags : [];
-      if (q && !titleText.includes(q) && !hookText.includes(q) && !tags.some((t) => t.toLowerCase().includes(q))) {
+      if (q && !textMatchesWords([idea.title || idea.text, idea.hook, idea.pillar, tags.join(' ')], q)) {
         return false;
       }
       if (bUI.ideaPillar && idea.pillar !== bUI.ideaPillar) return false;
@@ -908,11 +963,6 @@
       new Set(['Hooks I Love', 'Vintage Aesthetics', ...state.boards.map((p) => p.board || 'General')])
     );
 
-    const visiblePins =
-      bUI.activeBoard === 'all'
-        ? state.boards
-        : state.boards.filter((p) => (p.board || 'General') === bUI.activeBoard);
-
     mount.innerHTML = `
       <div class="page-header">
         <div>
@@ -921,6 +971,21 @@
         </div>
         <button type="button" class="btn btn-primary" id="newPinBtn">+ Save Inspiration Pin</button>
       </div>
+
+      <section class="calendar-toolbar cc-tab-search-bar" aria-label="Search inspiration pins">
+        <div class="cc-search-row">
+          <input
+            type="search"
+            class="input cc-search-input"
+            id="boardSearchInput"
+            placeholder="Search pins by title, board, notes, or link..."
+            value="${S.escapeHTML(bUI.boardSearch || '')}"
+            aria-label="Search inspiration pins"
+          />
+          <button type="button" class="btn btn-soft btn-sm ${bUI.boardSearch ? '' : 'hidden'}" id="boardSearchClearBtn">Clear</button>
+          <span class="cal-hint" id="boardSearchCount"></span>
+        </div>
+      </section>
 
       <div class="board-chip-row">
         <button type="button" class="board-chip ${bUI.activeBoard === 'all' ? 'active' : ''}" data-board="all">All Boards (${state.boards.length})</button>
@@ -932,47 +997,96 @@
           .join('')}
       </div>
 
-      ${
-        visiblePins.length
-          ? `<div class="pin-masonry">
-              ${visiblePins
-                .map(
-                  (pin) => `
-                <article class="pin-card">
-                  ${
-                    pin.image
-                      ? `<img src="${S.escapeHTML(pin.image)}" alt="${S.escapeHTML(pin.title)}" class="pin-image" loading="lazy" />`
-                      : `<div class="pin-placeholder"><span>&#10022; ${S.escapeHTML(pin.board || 'Inspiration')}</span></div>`
-                  }
-                  <div class="pin-body">
-                    <div class="pin-board-label">${S.escapeHTML(pin.board || 'General')}</div>
-                    <h3 class="pin-title">${S.escapeHTML(pin.title)}</h3>
-                    ${pin.note ? `<p class="pin-note">${S.escapeHTML(pin.note)}</p>` : ''}
-                    <div class="pin-actions">
-                      ${
-                        pin.link
-                          ? `<a href="${S.escapeHTML(sanitizeHttpUrl(pin.link))}" target="_blank" rel="noopener noreferrer" class="btn btn-blue-soft btn-sm">Open Video Link &nearr;</a>`
-                          : ''
-                      }
-                      <button type="button" class="btn btn-danger-soft btn-sm" data-del-pin="${S.escapeHTML(pin.id)}" aria-label="Delete pin">&times;</button>
-                    </div>
-                  </div>
-                </article>
-              `
-                )
-                .join('')}
-            </div>`
-          : `<div class="empty-state">
-              <h3>Your board is ready for treasures</h3>
-              <p>Save any video link with a title, why you love it, and an optional image URL or screenshot from your laptop.</p>
-              <button type="button" class="btn btn-primary" id="emptyPinBtn">+ Save First Pin</button>
-            </div>`
-      }
+      <div id="boardsPinsStage"></div>
     `;
 
+    const renderPinsStage = () => {
+      const stage = document.getElementById('boardsPinsStage');
+      if (!stage) return;
+      const inBoard =
+        bUI.activeBoard === 'all'
+          ? state.boards
+          : state.boards.filter((p) => (p.board || 'General') === bUI.activeBoard);
+      const visiblePins = inBoard.filter((p) =>
+        textMatchesWords([p.title, p.note, p.board, p.link], bUI.boardSearch)
+      );
+      const countEl = document.getElementById('boardSearchCount');
+      if (countEl) countEl.textContent = `${visiblePins.length} pin${visiblePins.length === 1 ? '' : 's'}`;
+      const clearBtn = document.getElementById('boardSearchClearBtn');
+      if (clearBtn) clearBtn.classList.toggle('hidden', !String(bUI.boardSearch || '').trim());
+
+      stage.innerHTML = visiblePins.length
+        ? `<div class="pin-masonry">
+            ${visiblePins
+              .map(
+                (pin) => `
+              <article class="pin-card">
+                ${
+                  pin.image
+                    ? `<img src="${S.escapeHTML(pin.image)}" alt="${S.escapeHTML(pin.title)}" class="pin-image" loading="lazy" />`
+                    : `<div class="pin-placeholder"><span>&#10022; ${S.escapeHTML(pin.board || 'Inspiration')}</span></div>`
+                }
+                <div class="pin-body">
+                  <div class="pin-board-label">${S.escapeHTML(pin.board || 'General')}</div>
+                  <h3 class="pin-title">${S.escapeHTML(pin.title)}</h3>
+                  ${pin.note ? `<p class="pin-note">${S.escapeHTML(pin.note)}</p>` : ''}
+                  <div class="pin-actions">
+                    ${
+                      pin.link
+                        ? `<a href="${S.escapeHTML(sanitizeHttpUrl(pin.link))}" target="_blank" rel="noopener noreferrer" class="btn btn-blue-soft btn-sm">Open Video Link &nearr;</a>`
+                        : ''
+                    }
+                    <button type="button" class="btn btn-danger-soft btn-sm" data-del-pin="${S.escapeHTML(pin.id)}" aria-label="Delete pin">&times;</button>
+                  </div>
+                </div>
+              </article>
+            `
+              )
+              .join('')}
+          </div>`
+        : `<div class="empty-state">
+            <h3>${bUI.boardSearch ? 'No matching pins' : 'Your board is ready for treasures'}</h3>
+            <p>${bUI.boardSearch ? 'Try a different keyword or tap Clear to see all pins.' : 'Save any video link with a title, why you love it, and an optional image URL or screenshot from your laptop.'}</p>
+            ${bUI.boardSearch ? '' : '<button type="button" class="btn btn-primary" id="emptyPinBtn">+ Save First Pin</button>'}
+          </div>`;
+
+      const emp = document.getElementById('emptyPinBtn');
+      if (emp) emp.addEventListener('click', () => openPinModal(boardNames));
+
+      stage.querySelectorAll('[data-del-pin]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const pin = state.boards.find((p) => p.id === btn.dataset.delPin);
+          if (!pin) return;
+          const label = pin.title || 'this pin';
+          if (!window.confirm(`Delete "${label}"? This cannot be undone.`)) return;
+          state.boards = state.boards.filter((p) => p.id !== btn.dataset.delPin);
+          app.save();
+          app.toast('Pin deleted.');
+          renderBoardsView(mount);
+        });
+      });
+    };
+
     document.getElementById('newPinBtn').addEventListener('click', () => openPinModal(boardNames));
-    const emp = document.getElementById('emptyPinBtn');
-    if (emp) emp.addEventListener('click', () => openPinModal(boardNames));
+
+    const boardSearchInp = document.getElementById('boardSearchInput');
+    if (boardSearchInp) {
+      boardSearchInp.addEventListener('input', () => {
+        bUI.boardSearch = boardSearchInp.value;
+        renderPinsStage();
+      });
+    }
+    const boardSearchClearBtn = document.getElementById('boardSearchClearBtn');
+    if (boardSearchClearBtn) {
+      boardSearchClearBtn.addEventListener('click', () => {
+        bUI.boardSearch = '';
+        if (boardSearchInp) {
+          boardSearchInp.value = '';
+          boardSearchInp.focus();
+        }
+        renderPinsStage();
+      });
+    }
 
     mount.querySelectorAll('[data-board]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -981,18 +1095,7 @@
       });
     });
 
-    mount.querySelectorAll('[data-del-pin]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const pin = state.boards.find((p) => p.id === btn.dataset.delPin);
-        if (!pin) return;
-        const label = pin.title || 'this pin';
-        if (!window.confirm(`Delete "${label}"? This cannot be undone.`)) return;
-        state.boards = state.boards.filter((p) => p.id !== btn.dataset.delPin);
-        app.save();
-        app.toast('Pin deleted.');
-        renderBoardsView(mount);
-      });
-    });
+    renderPinsStage();
   }
 
   function resizeImageToDataUrl(file, callback) {
@@ -1169,12 +1272,16 @@
       }))
       .sort((a, b) => (b.views ?? -1) - (a.views ?? -1));
 
-    const visiblePosts =
+    const baseVisiblePosts =
       bUI.resultsFilter === 'entered'
         ? postsWithData
         : bUI.resultsFilter === 'missing'
           ? missingPosts
           : allPosts;
+
+    const visiblePosts = baseVisiblePosts.filter((p) =>
+      textMatchesWords([p.title, p.productBrand, p.productName, p.platform, p.platformRaw, p.pillar, p.status, p.hook, p.notes, p.date], bUI.resultsSearch)
+    );
 
     const renderBreakdownRows = (rows) => {
       const maxViews = Math.max(1, ...rows.map((r) => r.viewsSum));
@@ -1287,6 +1394,19 @@
           </div>
         </div>
 
+        <div class="cc-search-row" style="margin:10px 0 12px;">
+          <input
+            type="search"
+            class="input cc-search-input"
+            id="resultsSearchInput"
+            placeholder="Search posts by title, product, platform, pillar, or hook..."
+            value="${S.escapeHTML(bUI.resultsSearch)}"
+            aria-label="Search posts in results tracker"
+          />
+          <button type="button" class="btn btn-soft cal-search-clear-btn ${bUI.resultsSearch.trim() ? '' : 'hidden'}" id="resultsSearchClearBtn">Clear</button>
+          <span class="cal-hint">${visiblePosts.length} post${visiblePosts.length === 1 ? '' : 's'}</span>
+        </div>
+
         ${
           visiblePosts.length
             ? `<div class="results-table-wrap">
@@ -1357,6 +1477,26 @@
         renderResultsView(mount);
       });
     });
+
+    const resultsSearchInp = document.getElementById('resultsSearchInput');
+    if (resultsSearchInp) {
+      resultsSearchInp.addEventListener('input', () => {
+        bUI.resultsSearch = resultsSearchInp.value;
+        renderResultsView(mount);
+        const nextInp = document.getElementById('resultsSearchInput');
+        if (nextInp) {
+          nextInp.focus();
+          nextInp.setSelectionRange(nextInp.value.length, nextInp.value.length);
+        }
+      });
+    }
+    const resultsClearBtn = document.getElementById('resultsSearchClearBtn');
+    if (resultsClearBtn) {
+      resultsClearBtn.addEventListener('click', () => {
+        bUI.resultsSearch = '';
+        renderResultsView(mount);
+      });
+    }
 
     const saveMetrics = () => {
       mount.querySelectorAll('[data-metric-post]').forEach((inp) => {

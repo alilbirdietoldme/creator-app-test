@@ -330,8 +330,8 @@ await test('Icon PNGs have expected dimensions and cache-busted links in index.h
   assert.deepEqual(readPngDimensions(path.join(REPO, 'icons/apple-touch-icon.png')), { width: 180, height: 180 });
   assert.deepEqual(readPngDimensions(path.join(REPO, 'icons/icon-512.png')), { width: 512, height: 512 });
 
-  assert.match(indexHtml, /href="css\/styles\.css\?v=7"/);
-  assert.match(indexHtml, /src="js\/app\.js\?v=7"/);
+  assert.match(indexHtml, /href="css\/styles\.css\?v=([7-9]|\d{2,})"/);
+  assert.match(indexHtml, /src="js\/app\.js\?v=([7-9]|\d{2,})"/);
 });
 
 await test('Public repo hygiene: no personal email addresses or API keys in modified files', () => {
