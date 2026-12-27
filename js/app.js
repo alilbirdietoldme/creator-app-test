@@ -210,7 +210,22 @@
     updateChrome();
 
     const mount = document.getElementById('mainContent');
+    const scrubberHost = document.getElementById('scrubberHost');
     if (!mount) return;
+
+    if (ui.view === 'scrubber') {
+      mount.hidden = true;
+      if (scrubberHost) {
+        ensureScrubberIframe(scrubberHost);
+        scrubberHost.hidden = false;
+      }
+      return;
+    }
+
+    mount.hidden = false;
+    if (scrubberHost) {
+      scrubberHost.hidden = true;
+    }
 
     if (ui.view === 'today') {
       renderTodayView(mount);
@@ -230,43 +245,56 @@
       window.AdhdHelpers.renderFocusView(mount);
     } else if (ui.view === 'rhythm' && window.AdhdHelpers) {
       window.AdhdHelpers.renderRhythmView(mount);
-    } else if (ui.view === 'scrubber') {
-      renderScrubberView(mount);
     } else if (ui.view === 'settings') {
       renderSettingsView(mount);
     }
   }
 
   const COMMENT_SCRUBBER_URL = 'https://comment-scrubber.cloud.run';
+  let scrubberIframeMounted = false;
 
-  function renderScrubberView(mount) {
-    mount.innerHTML = `
-      <section class="scrubber-view" aria-label="Comment Scrubber">
-        <div class="scrubber-launcher-card">
-          <img
-            src="icons/icon-192.png?v=5"
-            alt="A Little Birdie icon"
-            class="scrubber-launcher-icon"
-            width="84"
-            height="84"
-          />
-          <h1 class="scrubber-view-title">Comment Scrubber</h1>
-          <p class="scrubber-view-sub">
-            Scrub YouTube comments, paste TikTok or Reddit threads, spot audience pain points, and build polished Birdie Reports.
-          </p>
-          <a
-            id="openCommentScrubberBtn"
-            href="${COMMENT_SCRUBBER_URL}"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="btn btn-primary scrubber-open-btn"
-          >Open Comment Scrubber &#8599;</a>
-          <p class="scrubber-tip">
-            Opens in its own tab so Google Sign-In works reliably on laptop and phone, and your unsaved comments stay safe when Command Center syncs or you switch tabs.
-          </p>
-        </div>
-      </section>
-    `;
+  function ensureScrubberIframe(host) {
+    if (scrubberIframeMounted && host.querySelector('#scrubberEmbedFrame')) {
+      return;
+    }
+    scrubberIframeMounted = true;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'scrubber-view';
+
+    const head = document.createElement('div');
+    head.className = 'scrubber-view-head';
+
+    const title = document.createElement('h1');
+    title.className = 'scrubber-view-title';
+    title.textContent = 'Comment Scrubber';
+
+    const openBackup = document.createElement('a');
+    openBackup.id = 'scrubberBackupTabLink';
+    openBackup.className = 'btn btn-soft btn-sm scrubber-backup-link';
+    openBackup.href = COMMENT_SCRUBBER_URL;
+    openBackup.target = '_blank';
+    openBackup.rel = 'noopener noreferrer';
+    openBackup.textContent = 'Open in its own tab \u2197';
+
+    head.appendChild(title);
+    head.appendChild(openBackup);
+
+    const card = document.createElement('div');
+    card.className = 'scrubber-embed-card';
+
+    const frame = document.createElement('iframe');
+    frame.id = 'scrubberEmbedFrame';
+    frame.className = 'scrubber-iframe';
+    frame.src = COMMENT_SCRUBBER_URL;
+    frame.title = 'Comment Scrubber';
+    frame.setAttribute('allow', 'clipboard-read; clipboard-write; identity-credentials-get');
+    frame.loading = 'eager';
+
+    card.appendChild(frame);
+    wrap.appendChild(head);
+    wrap.appendChild(card);
+    host.appendChild(wrap);
   }
 
   function buildCollabCalChipHTML(collab) {

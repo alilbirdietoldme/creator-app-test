@@ -3833,84 +3833,79 @@ a {
 }
 
 /* ==========================================================================
-   Comment Scrubber Launcher View (Vintage Stationery Tokens)
+   Persistent Comment Scrubber Host (Vintage Stationery Tokens)
    ========================================================================== */
+.main-content[hidden],
+.scrubber-host[hidden] {
+  display: none !important;
+}
+
+.scrubber-host {
+  padding: 18px 24px 32px;
+  max-width: 1280px;
+  width: 100%;
+  margin: 0 auto;
+}
+
 .scrubber-view {
   display: flex;
-  justify-content: center;
-  padding: 20px 0 36px;
-}
-
-.scrubber-launcher-card {
-  width: 100%;
-  max-width: 540px;
-  background: var(--color-cream-card);
-  border: 2px solid var(--color-tan);
-  border-radius: var(--radius-lg, 18px);
-  box-shadow: var(--shadow-md);
-  padding: 36px 28px 30px;
-  text-align: center;
-  display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 14px;
+  gap: 10px;
 }
 
-.scrubber-launcher-icon {
-  width: 84px;
-  height: 84px;
-  border-radius: 18px;
-  border: 2px solid var(--color-tan);
-  box-shadow: var(--shadow-sm);
-  display: block;
+.scrubber-view-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .scrubber-view-title {
-  font-size: 1.75rem;
-  margin: 4px 0 0;
-  color: var(--color-brown-dark);
-}
-
-.scrubber-view-sub {
+  font-size: 1.45rem;
   margin: 0;
-  max-width: 44ch;
-  color: var(--color-brown-mid);
-  font-size: 0.96rem;
-  line-height: 1.55;
-}
-
-.scrubber-open-btn {
-  margin-top: 6px;
-  padding: 14px 28px;
-  font-size: 1.05rem;
-  font-weight: 800;
-  text-decoration: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-width: 240px;
-}
-
-.scrubber-tip {
-  margin: 8px 0 0;
-  padding: 11px 14px;
-  border-radius: var(--radius-sm);
-  background: var(--color-blue-wash);
-  border: 1.5px solid var(--color-blue);
   color: var(--color-brown-dark);
-  font-size: 0.86rem;
-  line-height: 1.45;
-  text-align: left;
+}
+
+.scrubber-backup-link {
+  text-decoration: none;
+  font-size: 0.82rem;
+  padding: 6px 12px;
+}
+
+.scrubber-embed-card {
+  background: var(--color-cream-card);
+  border: 2px solid var(--color-tan);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+}
+
+.scrubber-iframe {
   width: 100%;
+  height: calc(100vh - 150px);
+  min-height: 620px;
+  border: none;
+  display: block;
+  background: var(--color-cream);
 }
 
 @media (max-width: 720px) {
-  .scrubber-launcher-card {
-    padding: 28px 20px 24px;
+  .scrubber-host {
+    padding: 10px 8px 92px;
   }
 
-  .scrubber-open-btn {
-    width: 100%;
+  .scrubber-view-title {
+    font-size: 1.2rem;
+  }
+
+  .scrubber-embed-card {
+    border-radius: var(--radius-sm);
+  }
+
+  .scrubber-iframe {
+    height: calc(100dvh - 188px);
+    min-height: 520px;
   }
 }
+
