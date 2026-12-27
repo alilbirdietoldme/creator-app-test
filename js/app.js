@@ -359,10 +359,72 @@
     return out;
   }
 
+  function isNonPostingReferenceLink(rawUrl, post) {
+    const clean = String(rawUrl || '').trim();
+    if (!clean) return true;
+    const explicitProductLink = String((post && post.productLink) || '').trim();
+    if (explicitProductLink && clean === explicitProductLink) return false;
+
+    const posted = String((post && post.postedLink) || '').trim().replace(/\/+$/, '');
+    if (posted && clean.replace(/\/+$/, '') === posted) return true;
+
+    let host = '';
+    let pathname = '';
+    try {
+      const u = new URL(clean);
+      host = u.hostname.toLowerCase().replace(/^www\./, '');
+      pathname = (u.pathname || '').toLowerCase();
+    } catch (_err) {
+      return false;
+    }
+
+    // Keep Walmart affiliate & plain Walmart listing links (plain links trigger the guardrail)
+    if (host === 'walmrt.us' || host.endsWith('.walmrt.us')) return false;
+    if (host === 'walmart.com' || host.endsWith('.walmart.com')) return false;
+
+    // Exclude picture/AI/editing/storage tool links (still readable in Notes)
+    const toolHosts = [
+      'elevenlabs.io',
+      'claude.ai',
+      'chatgpt.com',
+      'chat.openai.com',
+      'gemini.google.com',
+      'canva.com',
+      'capcut.com',
+      'midjourney.com',
+      'ideogram.ai',
+      'leonardo.ai',
+      'drive.google.com',
+      'docs.google.com',
+      'sheets.google.com',
+      'photos.google.com',
+      'icloud.com',
+      'dropbox.com'
+    ];
+    if (toolHosts.some((th) => host === th || host.endsWith(`.${th}`))) return true;
+
+    // Exclude already-live social post URLs (keep shop.tiktok.com!)
+    if (host === 'pin.it' || host.endsWith('.pin.it')) return true;
+    if ((host === 'pinterest.com' || host.endsWith('.pinterest.com')) && pathname.startsWith('/pin')) return true;
+    if ((host === 'tiktok.com' || host.endsWith('.tiktok.com')) && host !== 'shop.tiktok.com') return true;
+    if (host === 'facebook.com' || host.endsWith('.facebook.com') || host === 'fb.watch' || host === 'fb.com') return true;
+    if (host === 'instagram.com' || host.endsWith('.instagram.com')) return true;
+    if (
+      host === 'youtu.be'
+      || ((host === 'youtube.com' || host.endsWith('.youtube.com')) && (pathname.startsWith('/watch') || pathname.startsWith('/shorts')))
+    ) {
+      return true;
+    }
+
+    return false;
+  }
+
   function buildPostNowChecklist(post) {
     const p = post || {};
     const notes = String(p.notes || '').trim();
-    const links = extractPostLinks(p, { excludePostedLink: true });
+    const links = extractPostLinks(p, { excludePostedLink: true }).filter(
+      (lk) => !isNonPostingReferenceLink(lk.url, p)
+    );
     const hasAffiliateLink = links.some((l) => l.badgeType === 'affiliate');
     const hasPlainWalmartLink = links.some((l) => l.badgeType === 'not-affiliate');
     const needsAffiliateWarning = hasPlainWalmartLink && !hasAffiliateLink;
@@ -371,17 +433,42 @@
     const isWalmartPost =
       String(p.postTypeId || '').toLowerCase().includes('walmart')
       || String(p.postTypeLabel || (pt && pt.label) || '').toLowerCase().includes('walmart');
-    const disclosureCorpus = [
-      p.caption,
-      p.pinterestDescription,
-      p.facebookPost,
-      p.postingPackRaw,
-      p.hashtags
-    ]
-      .filter(Boolean)
-      .join(' ')
-      .toLowerCase();
-    const needsDisclosureReminder = isWalmartPost && !disclosureCorpus.includes('#walmartpartner');
+
+    // Check each non-empty public post copy field individually so #WalmartPartner
+    // in one field never masks a missing disclosure in another (e.g. Pinterest description).
+    const disclosureMissingFields = [];
+    if (isWalmartPost) {
+      const publicCopyChecks = [
+        { label: 'Pinterest Description', text: p.pinterestDescription },
+        { label: 'Caption', text: p.caption },
+        { label: 'Facebook Post', text: p.facebookPost },
+        { label: 'YouTube Description', text: p.youtubeDescription }
+      ];
+      let checkedAny = false;
+      publicCopyChecks.forEach((entry) => {
+        const val = String(entry.text || '').trim();
+        if (!val) return;
+        checkedAny = true;
+        if (!val.toLowerCase().includes('#walmartpartner')) {
+          disclosureMissingFields.push(entry.label);
+        }
+      });
+      if (!checkedAny) {
+        const rawPack = String(p.postingPackRaw || '').trim();
+        const tags = String(p.hashtags || '').trim();
+        const fallbackText = `${rawPack} ${tags}`.toLowerCase();
+        if (!fallbackText.includes('#walmartpartner')) {
+          disclosureMissingFields.push('Caption / Posting Pack');
+        }
+      }
+    }
+    const needsDisclosureReminder = isWalmartPost && disclosureMissingFields.length > 0;
+
+    const isPinterestPost =
+      Boolean(String(p.pinterestTitle || '').trim() || String(p.pinterestDescription || '').trim())
+      || String(p.platform || '').toLowerCase().includes('pinterest')
+      || String(p.platformRaw || '').toLowerCase().includes('pinterest')
+      || (Array.isArray(p.platforms) && p.platforms.some((pl) => String(pl || '').toLowerCase().includes('pinterest')));
 
     const copySteps = [];
     const pushStep = (id, label, rawVal, hint) => {
@@ -406,7 +493,7 @@
     pushStep('facebookPost', 'Facebook Post', p.facebookPost);
     pushStep('youtubeTitle', 'YouTube Title', p.youtubeTitle);
     pushStep('youtubeDescription', 'YouTube Description', p.youtubeDescription);
-    pushStep('seoKeywords', 'Tags / SEO Keywords', p.seoKeywords);
+    pushStep('seoKeywords', isPinterestPost ? 'Pinterest Tag Topics' : 'Tags / SEO Keywords', p.seoKeywords);
 
     const hook = String(p.hook || '').trim();
     if (hook && hook.toLowerCase() !== String(p.title || '').trim().toLowerCase()) {
@@ -418,6 +505,7 @@
       links,
       needsAffiliateWarning,
       needsDisclosureReminder,
+      disclosureMissingFields,
       copySteps,
       alreadyPosted: String(p.status || '').trim() === 'Posted',
       postedLink: String(p.postedLink || '').trim()
@@ -2030,7 +2118,7 @@
           </div>
 
           <div class="modal-footer">
-            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <div id="packFooterLeftActions" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;" ${initialMode === 'post-now' ? 'hidden' : ''}>
               ${
                 !isNew
                   ? `<button type="button" class="btn btn-danger-soft btn-sm" id="deletePostBtn">Delete Post</button>
@@ -2079,14 +2167,37 @@
 
     const checkedPostNowSteps = new Set();
     let postNowLiveLinkDraft = String(draft.postedLink || '').trim();
+    let postNowLiveLinkDirty = false;
     let activePackMode = initialMode;
+
+    const applyLiveLinkFieldForSave = (updated) => {
+      const liveLinkEl = document.getElementById('postNowLiveLink');
+      if (liveLinkEl && postNowLiveLinkDirty) {
+        postNowLiveLinkDraft = liveLinkEl.value;
+      }
+      if (postNowLiveLinkDirty) {
+        const cleaned = postNowLiveLinkDraft.trim();
+        updated.postedLink = cleaned;
+        draft.postedLink = cleaned;
+      } else if (!isNew) {
+        // Never overwrite a postedLink synced in the background while the modal was open
+        delete updated.postedLink;
+      } else {
+        updated.postedLink = '';
+      }
+    };
 
     const renderPostItNowPanel = () => {
       const panel = document.getElementById('postItNowPanel');
       if (!panel) return;
       const existingLiveInput = document.getElementById('postNowLiveLink');
-      if (existingLiveInput) {
+      if (existingLiveInput && postNowLiveLinkDirty) {
         postNowLiveLinkDraft = existingLiveInput.value;
+      } else if (!postNowLiveLinkDirty && !isNew) {
+        const latestLive = appState.posts.find((p) => p.id === draft.id);
+        if (latestLive && typeof latestLive.postedLink === 'string') {
+          postNowLiveLinkDraft = latestLive.postedLink.trim();
+        }
       }
       const live = readForm();
       const checklist = buildPostNowChecklist(live);
@@ -2174,6 +2285,8 @@
         })
         .join('');
 
+      const missingDiscList = (checklist.disclosureMissingFields || []).join(', ');
+
       panel.innerHTML = `
         <div class="post-now-summary">
           <div class="post-now-title">${S.escapeHTML(live.title || 'Untitled Post')}</div>
@@ -2213,7 +2326,7 @@
             ? `
               <div class="post-now-callout post-now-warn" id="postNowDisclosureWarn">
                 <div class="post-now-callout-title">Check Walmart disclosure</div>
-                <div class="post-now-callout-body">Make sure <strong>#WalmartPartner #WalmartCreator</strong> is included before you hit Post.</div>
+                <div class="post-now-callout-body">Missing <strong>#WalmartPartner</strong> in: <strong>${S.escapeHTML(missingDiscList)}</strong>. Make sure <strong>#WalmartPartner #WalmartCreator</strong> is included before you hit Post.</div>
               </div>
             `
             : ''
@@ -2250,6 +2363,7 @@
       if (liveLinkField) {
         liveLinkField.addEventListener('input', () => {
           postNowLiveLinkDraft = liveLinkField.value;
+          postNowLiveLinkDirty = true;
         });
       }
 
@@ -2272,7 +2386,11 @@
           const url = btn.dataset.postnowCopyUrl || '';
           const key = btn.dataset.postnowCopyKey || '';
           const badgeType = btn.dataset.postnowLinkBadge || '';
-          await S.copyText(url);
+          const copiedOk = await S.copyText(url);
+          if (!copiedOk) {
+            showToast("Couldn't copy. Press and hold the link to copy it.", { warn: true, duration: 4000 });
+            return;
+          }
           if (key) checkedPostNowSteps.add(key);
           if (badgeType === 'affiliate') {
             showToast('Copied affiliate link!');
@@ -2290,7 +2408,11 @@
           const stepId = btn.dataset.postnowCopyStep;
           const step = checklist.copySteps.find((st) => st.id === stepId);
           if (!step) return;
-          await S.copyText(step.value);
+          const copiedOk = await S.copyText(step.value);
+          if (!copiedOk) {
+            showToast("Couldn't copy. Press and hold the text.", { warn: true, duration: 4000 });
+            return;
+          }
           checkedPostNowSteps.add(stepId);
           showToast(`Copied ${step.label}!`);
           renderPostItNowPanel();
@@ -2300,12 +2422,9 @@
       const markBtn = document.getElementById('postNowMarkPostedBtn');
       if (markBtn) {
         markBtn.addEventListener('click', () => {
-          const liveLinkEl = document.getElementById('postNowLiveLink');
-          const liveLink = liveLinkEl ? liveLinkEl.value.trim() : '';
           const updated = readForm();
           updated.status = 'Posted';
-          updated.postedLink = liveLink;
-          draft.postedLink = liveLink;
+          applyLiveLinkFieldForSave(updated);
 
           if (isNew) {
             delete updated.editBrief;
@@ -2330,8 +2449,10 @@
       const editBody = document.getElementById('packEditBody');
       const editBtn = document.getElementById('packModeEditBtn');
       const postNowBtn = document.getElementById('packModePostNowBtn');
+      const footerLeft = document.getElementById('packFooterLeftActions');
       if (panel) panel.hidden = activePackMode !== 'post-now';
       if (editBody) editBody.hidden = activePackMode === 'post-now';
+      if (footerLeft) footerLeft.hidden = activePackMode === 'post-now';
       if (editBtn) {
         editBtn.classList.toggle('active', activePackMode === 'edit');
         editBtn.setAttribute('aria-selected', activePackMode === 'edit' ? 'true' : 'false');
@@ -2803,6 +2924,7 @@
     // Save
     document.getElementById('savePackBtn').addEventListener('click', () => {
       const updated = readForm();
+      applyLiveLinkFieldForSave(updated);
       if (isNew) {
         delete updated.editBrief;
         appState.posts.push(updated);

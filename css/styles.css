@@ -4287,7 +4287,8 @@ a {
 }
 
 .post-now-panel[hidden],
-.pack-edit-body[hidden] {
+.pack-edit-body[hidden],
+#packFooterLeftActions[hidden] {
   display: none !important;
 }
 

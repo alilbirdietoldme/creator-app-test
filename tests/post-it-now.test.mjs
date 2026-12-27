@@ -331,16 +331,172 @@ async function runChromeE2E(chromeBin) {
     assert.deepEqual(postNowFlow.savedMetrics, { views: 420 }, 'Mark as Posted must preserve existing metrics');
     assert.equal(postNowFlow.savedEditBriefGoal, 'Keep intro snappy', 'Mark as Posted must preserve existing editBrief');
 
-    // 3. Open plain-Walmart-only post in Post It Now -> verify affiliate guardrail + disclosure reminder render
+    // 3. Open plain-Walmart-only post in Post It Now -> verify affiliate guardrail + disclosure reminder + hidden Delete/Repurpose
     const warnCheck = await evalJs(`(() => {
       window.CreatorApp.openPostingPack('p_plain', null, null, { mode: 'post-now' });
       const hasAffWarn = Boolean(document.getElementById('postNowAffiliateWarn'));
       const hasDiscWarn = Boolean(document.getElementById('postNowDisclosureWarn'));
+      const footerLeftHiddenInPostNow = window.getComputedStyle(document.getElementById('packFooterLeftActions')).display === 'none';
+      document.getElementById('packModeEditBtn').click();
+      const footerLeftVisibleInEdit = window.getComputedStyle(document.getElementById('packFooterLeftActions')).display !== 'none';
       document.getElementById('closePackBtn').click();
-      return { hasAffWarn, hasDiscWarn };
+      return { hasAffWarn, hasDiscWarn, footerLeftHiddenInPostNow, footerLeftVisibleInEdit };
     })()`);
     assert.equal(warnCheck.hasAffWarn, true, 'Affiliate warning box must render for plain-Walmart-only post');
     assert.equal(warnCheck.hasDiscWarn, true, 'Disclosure reminder must render for Walmart post missing #WalmartPartner');
+    assert.equal(warnCheck.footerLeftHiddenInPostNow, true, 'Delete Post & Repurpose must be hidden in Post It Now mode');
+    assert.equal(warnCheck.footerLeftVisibleInEdit, true, 'Delete Post & Repurpose must reappear in Edit Full Pack mode');
+
+    // 3b. FIX 1: Blocked clipboard (S.copyText returns false) must NOT check off step or show "Copied ✓"
+    const blockedCopyCheck = await evalJs(`(async () => {
+      const S = window.Storage;
+      const origCopy = S.copyText;
+      S.copyText = async () => false;
+      try {
+        window.CreatorApp.openPostingPack('p_plain', null, null, { mode: 'post-now' });
+        const panel = document.getElementById('postItNowPanel');
+        const linkBtn = panel.querySelector('[data-postnow-copy-url]');
+        linkBtn.click();
+        await new Promise((r) => setTimeout(r, 20));
+        const linkBtnText = panel.querySelector('[data-postnow-copy-url]').textContent.trim();
+
+        const capBtn = panel.querySelector('[data-postnow-copy-step="caption"]');
+        capBtn.click();
+        await new Promise((r) => setTimeout(r, 20));
+        const capBtnText = panel.querySelector('[data-postnow-copy-step="caption"]').textContent.trim();
+
+        const progress = document.getElementById('postNowProgress').textContent.trim();
+        const toasts = Array.from(document.querySelectorAll('#toastStack .toast')).map((t) => ({
+          text: t.textContent.trim(),
+          warn: t.classList.contains('toast-warn')
+        }));
+        document.getElementById('closePackBtn').click();
+        return { linkBtnText, capBtnText, progress, toasts };
+      } finally {
+        S.copyText = origCopy;
+      }
+    })()`);
+    assert.equal(blockedCopyCheck.linkBtnText, 'Copy Link', 'Failed link copy must NOT show Copied ✓');
+    assert.equal(blockedCopyCheck.capBtnText, 'Copy', 'Failed text copy must NOT show Copied ✓');
+    assert.ok(blockedCopyCheck.progress.startsWith('0 / '), `Failed copies must keep 0 checked (got ${blockedCopyCheck.progress})`);
+    assert.ok(
+      blockedCopyCheck.toasts.some((t) => t.warn && /Couldn't copy/i.test(t.text)),
+      'Blocked clipboard must show a plain-English warning toast'
+    );
+
+    // 3c. FIX 2: Pasting a link in #postNowLiveLink and tapping Save Post saves postedLink AND leaves status untouched
+    const savePostLinkCheck = await evalJs(`(() => {
+      const app = window.CreatorApp;
+      app.openPostingPack('p_plain', null, null, { mode: 'post-now' });
+      const liveInp = document.getElementById('postNowLiveLink');
+      liveInp.value = 'https://www.pinterest.com/pin/saved-draft-link/';
+      liveInp.dispatchEvent(new Event('input', { bubbles: true }));
+      document.getElementById('savePackBtn').click();
+      const saved = app.state.posts.find((p) => p.id === 'p_plain');
+      return { status: saved.status, postedLink: saved.postedLink };
+    })()`);
+    assert.equal(savePostLinkCheck.postedLink, 'https://www.pinterest.com/pin/saved-draft-link/', 'Save Post must save pasted #postNowLiveLink');
+    assert.equal(savePostLinkCheck.status, 'Draft', 'Save Post must leave status unchanged');
+
+    // 3d. FIX 3: Untouched blank #postNowLiveLink must preserve a synced postedLink, while intentional clear must clear it
+    const syncedLinkCheck = await evalJs(`(() => {
+      const app = window.CreatorApp;
+      const S = window.Storage;
+      app.state.posts.push({
+        id: 'p_sync_link',
+        isSample: false,
+        date: S.toISODate(new Date()),
+        title: 'Synced Live Link Test',
+        platform: 'Pinterest',
+        postTypeId: 'regular',
+        pillar: 'Real Life & Reinvention',
+        status: 'Ready',
+        caption: 'Cozy caption',
+        postedLink: ''
+      });
+      S.saveState(app.state, { skipSync: true });
+
+      // Open with blank postedLink
+      app.openPostingPack('p_sync_link', null, null, { mode: 'post-now' });
+      // Simulate Cloud Sync adding postedLink while modal is open
+      const liveRec = app.state.posts.find((p) => p.id === 'p_sync_link');
+      liveRec.postedLink = 'https://www.pinterest.com/pin/synced-from-laptop/';
+      // Tap Mark as Posted WITHOUT editing #postNowLiveLink -> synced link MUST survive!
+      document.getElementById('postNowMarkPostedBtn').click();
+      const afterUntouched = app.state.posts.find((p) => p.id === 'p_sync_link').postedLink;
+
+      // Now reopen, clear #postNowLiveLink on purpose, and tap Mark as Posted -> MUST clear to ''!
+      app.openPostingPack('p_sync_link', null, null, { mode: 'post-now' });
+      const liveInp = document.getElementById('postNowLiveLink');
+      const shownBeforeClear = liveInp.value;
+      liveInp.value = '';
+      liveInp.dispatchEvent(new Event('input', { bubbles: true }));
+      document.getElementById('postNowMarkPostedBtn').click();
+      const afterIntentionalClear = app.state.posts.find((p) => p.id === 'p_sync_link').postedLink;
+
+      return { afterUntouched, shownBeforeClear, afterIntentionalClear };
+    })()`);
+    assert.equal(
+      syncedLinkCheck.afterUntouched,
+      'https://www.pinterest.com/pin/synced-from-laptop/',
+      'Untouched blank #postNowLiveLink must NOT erase a postedLink synced while modal was open'
+    );
+    assert.equal(syncedLinkCheck.shownBeforeClear, 'https://www.pinterest.com/pin/synced-from-laptop/');
+    assert.equal(syncedLinkCheck.afterIntentionalClear, '', 'Intentionally clearing #postNowLiveLink must clear postedLink');
+
+    // 3e. FIX 4 + Polish: Filter non-posting links (elevenlabs, claude.ai, live pinterest pin, tiktok video),
+    //     label Pinterest Tag Topics, and check Walmart disclosure per public text field!
+    const linkFilterAndPolish = await evalJs(`(() => {
+      const h = window.CreatorApp.searchHelpers;
+      const organicPin = {
+        id: 'p48_organic',
+        title: 'Organic Cat Quote Pin',
+        platform: 'Pinterest',
+        platformRaw: 'Pinterest',
+        postTypeId: 'regular',
+        status: 'Ready',
+        notes: 'Picture in ElevenLabs: https://elevenlabs.io/app/flows/tZPvXP5JyaLA9uindbkg and doc https://claude.ai/artifact/abc123',
+        pinterestTitle: 'Cozy Cat Quote',
+        pinterestDescription: 'Morning inspiration for cat lovers.',
+        seoKeywords: 'Cat quotes, Cozy morning, Daily inspo'
+      };
+      const affiliateWithLivePin = {
+        id: 'p40_live',
+        title: 'Vacation mode! Two-piece set',
+        platform: 'Pinterest',
+        platformRaw: 'Pinterest, Facebook, TikTok',
+        postTypeId: 'walmart-creator',
+        status: 'Posted',
+        notes: 'Live pin: https://www.pinterest.com/pin/864902303463971292/ and image https://elevenlabs.io/app/flows/xyz and TikTok https://www.tiktok.com/@creator/video/772382530 and affiliate https://walmrt.us/4gatkRx',
+        pinterestTitle: 'Vacation Set',
+        pinterestDescription: 'Cute vacation set without disclosure tag.',
+        caption: '#WalmartPartner #WalmartCreator Vacation set caption WITH disclosure.',
+        seoKeywords: 'Vacation outfits, Cruise outfits'
+      };
+
+      const cOrg = h.buildPostNowChecklist(organicPin);
+      const cAffLive = h.buildPostNowChecklist(affiliateWithLivePin);
+      return { cOrg, cAffLive };
+    })()`);
+
+    assert.equal(linkFilterAndPolish.cOrg.links.length, 0, 'Organic pin with only elevenlabs.io / claude.ai links must have 0 link copy steps');
+    assert.ok(linkFilterAndPolish.cOrg.notes.includes('elevenlabs.io'), 'Tool links must still remain readable in notes');
+    assert.equal(
+      linkFilterAndPolish.cOrg.copySteps.find((s) => s.id === 'seoKeywords')?.label,
+      'Pinterest Tag Topics',
+      'Pinterest posts must label seoKeywords as "Pinterest Tag Topics"'
+    );
+    assert.deepEqual(
+      linkFilterAndPolish.cAffLive.links.map((l) => l.url),
+      ['https://walmrt.us/4gatkRx'],
+      'Post It Now link steps must keep walmrt.us and drop live Pinterest pin, TikTok video, and ElevenLabs links'
+    );
+    assert.equal(
+      linkFilterAndPolish.cAffLive.needsDisclosureReminder,
+      true,
+      'Disclosure check must flag missing #WalmartPartner in Pinterest Description even when Caption has it'
+    );
+    assert.deepEqual(linkFilterAndPolish.cAffLive.disclosureMissingFields, ['Pinterest Description']);
 
     // 4. Verify Calendar search focus & IME composition survive a background Cloud Sync refresh (renderAll)!
     await evalJs(`(() => {
