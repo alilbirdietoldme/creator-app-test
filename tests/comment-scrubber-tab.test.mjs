@@ -320,7 +320,7 @@ await test('Zero green CSS in persistent Comment Scrubber host styles and explic
   const slice = stylesCss.slice(idx);
   const greenMatch = slice.match(/\bgreen\b|#[0-9a-f]{2}[89a-f][0-9a-f][0-5][0-9a-f]/i);
   assert.equal(greenMatch, null, `Found forbidden green CSS token: ${greenMatch}`);
-  assert.match(slice, /\.scrubber-host\[hidden\]\s*\{\s*display:\s*none\s*!important;/);
+  assert.match(slice, /\.scrubber-host\[hidden\][^{]*\{\s*display:\s*none\s*!important;/);
 });
 
 await test('Icon PNGs have expected dimensions and cache-busted links in index.html', () => {
@@ -330,8 +330,8 @@ await test('Icon PNGs have expected dimensions and cache-busted links in index.h
   assert.deepEqual(readPngDimensions(path.join(REPO, 'icons/apple-touch-icon.png')), { width: 180, height: 180 });
   assert.deepEqual(readPngDimensions(path.join(REPO, 'icons/icon-512.png')), { width: 512, height: 512 });
 
-  assert.match(indexHtml, /href="css\/styles\.css\?v=6"/);
-  assert.match(indexHtml, /src="js\/app\.js\?v=6"/);
+  assert.match(indexHtml, /href="css\/styles\.css\?v=7"/);
+  assert.match(indexHtml, /src="js\/app\.js\?v=7"/);
 });
 
 await test('Public repo hygiene: no personal email addresses or API keys in modified files', () => {

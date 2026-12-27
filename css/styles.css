@@ -3836,11 +3836,13 @@ a {
    Persistent Comment Scrubber Host (Vintage Stationery Tokens)
    ========================================================================== */
 .main-content[hidden],
-.scrubber-host[hidden] {
+.scrubber-host[hidden],
+.broll-host[hidden] {
   display: none !important;
 }
 
-.scrubber-host {
+.scrubber-host,
+.broll-host {
   padding: 18px 24px 32px;
   max-width: 1280px;
   width: 100%;
@@ -3867,10 +3869,58 @@ a {
   color: var(--color-brown-dark);
 }
 
+.scrubber-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .scrubber-backup-link {
   text-decoration: none;
   font-size: 0.82rem;
   padding: 6px 12px;
+}
+
+.old-broll-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.old-broll-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--color-cream);
+  border: 1.5px solid var(--color-tan);
+}
+
+.old-broll-item-main {
+  flex: 1;
+  min-width: 180px;
+}
+
+.old-broll-item-title {
+  font-weight: 800;
+  color: var(--color-brown-dark);
+  margin-bottom: 4px;
+}
+
+.old-broll-item-meta {
+  font-size: 0.84rem;
+  color: var(--color-brown-mid);
+  margin-bottom: 6px;
+}
+
+.old-broll-item-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
 }
 
 .scrubber-embed-card {
@@ -3891,7 +3941,8 @@ a {
 }
 
 @media (max-width: 720px) {
-  .scrubber-host {
+  .scrubber-host,
+  .broll-host {
     padding: 10px 8px 92px;
   }
 
