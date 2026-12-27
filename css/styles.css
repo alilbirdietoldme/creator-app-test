@@ -502,6 +502,27 @@ a {
   color: #FFFBF4;
 }
 
+.btn:disabled,
+.btn[disabled] {
+  background: #E6D9C6;
+  color: #8B7565;
+  border-color: var(--color-tan-deep);
+  box-shadow: none;
+  opacity: 0.78;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.btn:disabled:hover,
+.btn[disabled]:hover,
+.btn:disabled:active,
+.btn[disabled]:active {
+  background: #E6D9C6;
+  color: #8B7565;
+  transform: none;
+  box-shadow: none;
+}
+
 .btn-sm {
   padding: 6px 12px;
   font-size: 0.82rem;
@@ -3959,4 +3980,268 @@ a {
     min-height: 520px;
   }
 }
+
+/* ==========================================================================
+   Calendar & Business Tab Search + One-Handed Link Copy Pills
+   ========================================================================== */
+.cc-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cc-search-input {
+  flex: 1 1 220px;
+  min-width: 0;
+  min-height: 44px;
+  font-size: 1rem;
+}
+
+.cal-search-clear-btn {
+  min-height: 44px;
+  padding: 8px 16px;
+  flex-shrink: 0;
+}
+
+.cal-search-banner {
+  background: var(--color-cream-card);
+  border: 2px solid var(--color-tan);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  margin-bottom: 18px;
+  box-shadow: var(--shadow-sm);
+}
+
+.cal-search-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1.5px dashed var(--color-tan);
+}
+
+.cal-search-order-note {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--color-brown-soft);
+  margin-top: 2px;
+}
+
+.cal-search-back-btn {
+  min-height: 40px;
+  padding: 8px 14px;
+}
+
+.cal-search-group + .cal-search-group {
+  margin-top: 16px;
+}
+
+.cal-search-group-label {
+  font-size: 0.74rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--color-brown-soft);
+  margin-bottom: 8px;
+}
+
+.cal-search-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cal-search-card {
+  background: var(--color-cream);
+  border: 1.5px solid var(--color-tan);
+  border-left: 5px solid var(--chip-color, var(--color-blue-deep));
+  border-radius: var(--radius-sm);
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cal-search-card-head {
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.cal-search-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cal-search-card-title {
+  font-family: var(--font-display);
+  font-size: 1.02rem;
+  font-weight: 700;
+  color: var(--color-brown-dark);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.cal-search-date-pill {
+  font-size: 0.75rem;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.cal-bucket-0 {
+  background: #D3ECF6;
+  color: #255B75;
+  border: 1px solid #589EBE;
+}
+
+.cal-bucket-1 {
+  background: #F5E8D3;
+  color: var(--color-brown-mid);
+  border: 1px solid var(--color-tan-deep);
+}
+
+.cal-bucket-2 {
+  background: #EDE1CE;
+  color: var(--color-brown-soft);
+  border: 1px solid var(--color-tan);
+}
+
+.pill-product {
+  background: #F5E8D3;
+  color: var(--color-brown-dark);
+  border: 1px solid var(--color-tan-deep);
+}
+
+.cal-search-snippet {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--color-brown-mid);
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.cal-search-links {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--color-tan);
+}
+
+.cal-link-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--color-cream-card);
+  border: 1.5px solid var(--color-tan);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px 6px 10px;
+  min-width: 0;
+}
+
+.cal-link-info {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+
+.link-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+  flex-shrink: 0;
+  text-transform: lowercase;
+}
+
+.link-badge-affiliate {
+  background: #D3ECF6;
+  color: #255B75;
+  border: 1px solid #589EBE;
+}
+
+.link-badge-not-affiliate {
+  background: #FCEAE8;
+  color: #9B2C25;
+  border: 1px solid #C84038;
+}
+
+.cal-link-url {
+  color: var(--color-blue-deep);
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-decoration: underline;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.cal-link-copy-btn {
+  min-height: 40px;
+  min-width: 72px;
+  padding: 6px 12px;
+  font-size: 0.82rem;
+  flex-shrink: 0;
+}
+
+.cal-search-card-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.cal-search-open-btn {
+  min-height: 40px;
+  padding: 7px 14px;
+  font-size: 0.84rem;
+}
+
+.cal-search-empty {
+  margin: 4px 0 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--color-brown-mid);
+}
+
+@media (max-width: 720px) {
+  .cal-search-banner {
+    padding: 12px;
+  }
+
+  .cal-search-back-btn,
+  .cal-search-open-btn {
+    width: 100%;
+  }
+
+  .cal-link-info {
+    flex-wrap: wrap;
+    gap: 4px 6px;
+  }
+
+  .cal-link-url {
+    flex-basis: 100%;
+  }
+}
+
 

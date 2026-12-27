@@ -92,6 +92,7 @@
   const PREVIEW_VALUE_DIFF_FIELDS = [
     { key: 'date', label: 'Date' },
     { key: 'status', label: 'Status' },
+    { key: 'notes', label: 'Caption notes' },
     { key: 'caption', label: 'Caption' }
   ];
 
@@ -193,12 +194,16 @@
       }
       return '';
     };
+    const pickMatching = (re) => {
+      const found = Object.keys(sections).find((k) => re.test(k) && sections[k]);
+      return found ? sections[found] : '';
+    };
 
-    const caption = pick(['caption', 'tiktok caption']);
+    const caption = pick(['caption', 'tiktok caption']) || pickMatching(/^caption\s*\(/);
     const onScreenText = pick(['on-screen hook', 'on-screen text', 'cover text']);
     const pinnedComment = pick(['first comment', 'pinned comment']);
-    const seoKeywords = pick(['seo keywords']);
-    const altText = pick(['alt text']);
+    const seoKeywords = pick(['seo keywords', 'pinterest tag topics']);
+    const altText = pick(['alt text', 'pinterest alt text']);
     const facebookPost = pick(['facebook post']);
     const pinterestTitle = pick(['pinterest title']);
     const pinterestDescription = pick(['pinterest description']);
@@ -647,7 +652,7 @@
     // Update changed posts in place (built from freshPlan so live metrics/attachments stay intact).
     const changedById = Object.create(null);
     freshPlan.changedItems.forEach((item) => {
-      changedById[item.existingId] = item.post;
+      changedById[item.existingId] = Object.assign({}, item.post, { updatedAt: nowIso });
     });
 
     const missingById = Object.create(null);
@@ -663,7 +668,8 @@
       if (missingById[p.id]) {
         return Object.assign({}, p, {
           missingFromSheet: true,
-          missingFromSheetAt: p.missingFromSheetAt || nowIso
+          missingFromSheetAt: p.missingFromSheetAt || nowIso,
+          updatedAt: p.missingFromSheet ? p.updatedAt : nowIso
         });
       }
       return p;
@@ -671,12 +677,12 @@
 
     // Append new posts from Sheet.
     freshPlan.newItems.forEach((item) => {
-      appState.posts.push(item.post);
+      appState.posts.push(Object.assign({}, item.post, { updatedAt: nowIso }));
     });
 
     // Restore only explicitly checked Deleted-in-app posts (and clear their tombstone).
     toRestore.forEach((item) => {
-      appState.posts.push(item.post);
+      appState.posts.push(Object.assign({}, item.post, { updatedAt: nowIso }));
       if (appState.meta && appState.meta.deletedItems && appState.meta.deletedItems.posts) {
         delete appState.meta.deletedItems.posts[item.id];
       }

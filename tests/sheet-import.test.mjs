@@ -466,7 +466,85 @@ function runTests() {
     console.log('PASS 11: Deleted-in-app post stays unchecked by default and only restores when checked');
   }
 
-  console.log('\nALL 11 SHEET IMPORT TESTS PASSED!');
+  // TEST 12: Caption notes update surfaces in fieldDiffs, stamps updatedAt, and beats older cloud copies during merge
+  {
+    const { S, SI } = createHarness();
+    const state = S.loadState();
+    state.posts.push({
+      id: 'p39',
+      sheetId: 'p39',
+      isSample: false,
+      date: '2026-12-29',
+      title: 'Which pair? Fluffy bootie slippers',
+      platform: 'Facebook',
+      platformRaw: 'Facebook, TikTok',
+      status: 'Draft',
+      notes: 'Old Dec 24 note before plan changed.',
+      updatedAt: '2026-12-24T12:00:00.000Z'
+    });
+    S.saveState(state, { skipSync: true, preserveTimestamp: true });
+
+    const olderCloudCopy = JSON.parse(JSON.stringify(state));
+
+    const packText = [
+      '## Pinterest title',
+      'Fluffy Bootie Slippers for Women',
+      '',
+      '## Pinterest description',
+      '#WalmartPartner #WalmartCreator Cozy bootie slippers.',
+      '',
+      '## Pinterest alt text',
+      'Shopping cart collage with fluffy bootie slippers.',
+      '',
+      '## Pinterest tag topics',
+      'Slippers, House shoes, Cozy winter',
+      '',
+      '## Caption (Facebook, TikTok)',
+      '#WalmartPartner #WalmartCreator',
+      'Black, chestnut or pink? Fluffy collar.'
+    ].join('\n');
+
+    const payload = {
+      headers: SAMPLE_HEADERS,
+      fetchedAt: '2026-12-27T06:00:00.000Z',
+      rows: [
+        {
+          rowNumber: 40,
+          cells: [
+            'p39', '2026-12-29', 'Which pair? Fluffy bootie slippers', 'Pinterest, Facebook, TikTok',
+            'Carousel', 'Birdie Nest Cart', 'Black, chestnut or pink?',
+            'PLAN CHANGED Dec 27: Pinterest goes first.', 'Draft', 'Claude', 'Claude', '', '',
+            'Real Life & Reinvention', 'Walmart Creator', 'Bootie slippers', '', '', packText
+          ]
+        }
+      ]
+    };
+
+    const plan = SI.planImport(state, payload);
+    assert.equal(plan.ok, true);
+    assert.equal(plan.changedItems.length, 1);
+    const notesDiff = plan.changedItems[0].fieldDiffs.find((d) => d.field === 'notes');
+    assert.ok(notesDiff, 'Preview fieldDiffs must include Caption notes');
+    assert.equal(notesDiff.before, 'Old Dec 24 note before plan changed.');
+    assert.equal(notesDiff.after, 'PLAN CHANGED Dec 27: Pinterest goes first.');
+
+    const res = SI.applyImportPlan(state, plan, { skipSync: true });
+    assert.equal(res.ok, true);
+    const updated = state.posts.find((p) => p.id === 'p39');
+    assert.equal(updated.notes, 'PLAN CHANGED Dec 27: Pinterest goes first.');
+    assert.ok(updated.caption.includes('Black, chestnut or pink?'), 'Caption (Facebook, TikTok) section must populate caption');
+    assert.equal(updated.altText, 'Shopping cart collage with fluffy bootie slippers.', 'Pinterest alt text must populate altText');
+    assert.equal(updated.seoKeywords, 'Slippers, House shoes, Cozy winter', 'Pinterest tag topics must populate seoKeywords');
+    assert.ok(Date.parse(updated.updatedAt) > Date.parse('2026-12-24T12:00:00.000Z'), 'applyImportPlan must stamp fresh updatedAt');
+
+    // Merge against older cloud snapshot -> newly imported notes MUST win!
+    const merged = S.mergeStates(state, olderCloudCopy);
+    const mergedP39 = merged.state.posts.find((p) => p.id === 'p39');
+    assert.equal(mergedP39.notes, 'PLAN CHANGED Dec 27: Pinterest goes first.', 'Freshly imported Sheet notes must win over older cloud copy');
+    console.log('PASS 12: Caption notes diff, Caption (Facebook, TikTok) / Pinterest alt text parsing, and cloud-merge timestamp win verified');
+  }
+
+  console.log('\nALL 12 SHEET IMPORT TESTS PASSED!');
 }
 
 runTests();

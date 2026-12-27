@@ -19,11 +19,13 @@
     calView: 'month', // 'month' | 'week' | 'list'
     calAnchorDate: S.toISODate(new Date()),
     filters: {
+      query: '',
       platform: '',
       postTypeId: '',
       pillar: '',
       status: ''
     },
+    preSearchState: null,
     dragPostId: null,
     activePostId: null,
     todayBirdieMsg: B.Brain.getMessage('today_ready')
@@ -40,7 +42,14 @@
     openPostingPack: (postId, defaultDate, defaultPillar) => openPostingPackModal(postId, defaultDate, defaultPillar),
     openEditVideo: (opts) => window.EditVideo && window.EditVideo.openModal(opts),
     getPostType: (id) => getPostType(id),
-    save: () => S.saveState(appState)
+    save: () => S.saveState(appState),
+    searchHelpers: {
+      textMatchesWordStarts: (hay, q) => textMatchesWordStarts(hay, q),
+      postMatchesQuery: (post, q) => postMatchesQuery(post, q),
+      sortPostsForSearch: (posts, todayISO) => sortPostsForSearch(posts, todayISO),
+      extractPostLinks: (post) => extractPostLinks(post),
+      classifyLink: (url) => classifyLink(url)
+    }
   };
 
   /* ---------- Color Helpers (for live editable theme) ---------- */
@@ -177,16 +186,194 @@
     return appState.todayTasks.slice(0, 3);
   }
 
+  function escapeRegex(str) {
+    return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function textMatchesWordStarts(haystack, rawQuery) {
+    const q = String(rawQuery || '').trim().toLowerCase();
+    if (!q) return true;
+    const words = q.split(/\s+/).filter(Boolean);
+    const hay = String(haystack || '').toLowerCase();
+    return words.every((w) => {
+      if (/^[a-z0-9]/i.test(w)) {
+        return new RegExp(`(?:^|[^a-z0-9])${escapeRegex(w)}`, 'i').test(hay);
+      }
+      return hay.includes(w);
+    });
+  }
+
+  function buildPostSearchText(post) {
+    if (!post) return '';
+    const eb = post.editBrief || {};
+    const pt = getPostType(post.postTypeId);
+    return [
+      post.id,
+      post.sheetId,
+      post.title,
+      post.hook,
+      post.script,
+      post.caption,
+      post.notes,
+      post.postingPackRaw,
+      post.onScreenText,
+      post.pinnedComment,
+      post.seoKeywords,
+      post.altText,
+      post.facebookPost,
+      post.pinterestTitle,
+      post.pinterestDescription,
+      post.youtubeTitle,
+      post.youtubeDescription,
+      post.productBrand,
+      post.productName,
+      post.platform,
+      post.platformRaw,
+      Array.isArray(post.platforms) ? post.platforms.join(' ') : '',
+      post.status,
+      post.series,
+      post.pillar,
+      post.format,
+      post.postTypeLabel,
+      pt && pt.label,
+      post.date,
+      post.postedLink,
+      post.productLink,
+      post.hashtags,
+      eb.extraNotes,
+      eb.customRequestText
+    ]
+      .filter(Boolean)
+      .join(' \n ');
+  }
+
+  function postMatchesQuery(post, rawQuery) {
+    const q = String(rawQuery || '').trim();
+    if (!q) return true;
+    return textMatchesWordStarts(buildPostSearchText(post), q);
+  }
+
+  function getPostTimeBucket(post, todayISO) {
+    const d = String((post && post.date) || '').trim();
+    if (!d) return 1; // undated
+    return d >= todayISO ? 0 : 2; // 0 = upcoming (incl. today), 2 = past
+  }
+
+  function sortPostsForSearch(posts, todayOverride) {
+    const todayISO = todayOverride || S.toISODate(new Date());
+    return posts.slice().sort((a, b) => {
+      const ba = getPostTimeBucket(a, todayISO);
+      const bb = getPostTimeBucket(b, todayISO);
+      if (ba !== bb) return ba - bb;
+      const da = String((a && a.date) || '');
+      const db = String((b && b.date) || '');
+      if (ba === 0) {
+        // Upcoming: soonest first
+        const cmp = da.localeCompare(db);
+        if (cmp !== 0) return cmp;
+      } else if (ba === 2) {
+        // Past: most recent first
+        const cmp = db.localeCompare(da);
+        if (cmp !== 0) return cmp;
+      }
+      return String((a && a.title) || '').localeCompare(String((b && b.title) || ''));
+    });
+  }
+
+  function classifyLink(rawUrl) {
+    const clean = String(rawUrl || '').trim();
+    let host = '';
+    let pathLabel = '';
+    try {
+      const parsed = new URL(clean);
+      host = parsed.hostname.toLowerCase();
+      const shortPath = (parsed.pathname || '').replace(/\/+$/, '');
+      pathLabel = shortPath && shortPath !== '/' ? `${host.replace(/^www\./, '')}${shortPath.length > 26 ? `${shortPath.slice(0, 23)}...` : shortPath}` : host.replace(/^www\./, '');
+    } catch (_err) {
+      host = '';
+      pathLabel = clean.length > 36 ? `${clean.slice(0, 33)}...` : clean;
+    }
+
+    if (host === 'walmrt.us' || host.endsWith('.walmrt.us')) {
+      return {
+        url: clean,
+        display: pathLabel,
+        badge: 'affiliate',
+        badgeType: 'affiliate',
+        priority: 0
+      };
+    }
+    if (host === 'walmart.com' || host.endsWith('.walmart.com')) {
+      return {
+        url: clean,
+        display: pathLabel,
+        badge: 'not affiliate',
+        badgeType: 'not-affiliate',
+        priority: 1
+      };
+    }
+    return {
+      url: clean,
+      display: pathLabel,
+      badge: '',
+      badgeType: 'other',
+      priority: 2
+    };
+  }
+
+  function extractPostLinks(post) {
+    if (!post) return [];
+    const sources = [
+      post.productLink,
+      post.postedLink,
+      post.notes,
+      post.postingPackRaw,
+      post.pinnedComment,
+      post.caption,
+      post.facebookPost,
+      post.pinterestDescription,
+      post.youtubeDescription,
+      post.script
+    ];
+    const seen = new Set();
+    const out = [];
+    const urlRe = /https?:\/\/[^\s<>"'`]+/gi;
+
+    sources.forEach((src) => {
+      const text = String(src || '');
+      if (!text) return;
+      const matches = text.match(urlRe);
+      if (!matches) return;
+      matches.forEach((raw) => {
+        const cleaned = raw.replace(/[.,;:!?)\]}]+$/g, '').trim();
+        if (!cleaned || seen.has(cleaned)) return;
+        seen.add(cleaned);
+        out.push(classifyLink(cleaned));
+      });
+    });
+
+    // Show affiliate links first, then plain Walmart links, then other links.
+    out.sort((a, b) => a.priority - b.priority);
+    return out;
+  }
+
   function getFilteredPosts() {
-    return appState.posts
-      .filter((p) => {
-        if (ui.filters.platform && p.platform !== ui.filters.platform) return false;
-        if (ui.filters.postTypeId && p.postTypeId !== ui.filters.postTypeId) return false;
-        if (ui.filters.pillar && p.pillar !== ui.filters.pillar) return false;
-        if (ui.filters.status && p.status !== ui.filters.status) return false;
-        return true;
-      })
-      .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    const filtered = appState.posts.filter((p) => {
+      if (ui.filters.platform) {
+        const matchesPrimary = p.platform === ui.filters.platform;
+        const matchesMulti = Array.isArray(p.platforms) && p.platforms.includes(ui.filters.platform);
+        if (!matchesPrimary && !matchesMulti) return false;
+      }
+      if (ui.filters.postTypeId && p.postTypeId !== ui.filters.postTypeId) return false;
+      if (ui.filters.pillar && p.pillar !== ui.filters.pillar) return false;
+      if (ui.filters.status && p.status !== ui.filters.status) return false;
+      if (ui.filters.query && !postMatchesQuery(p, ui.filters.query)) return false;
+      return true;
+    });
+    if (String(ui.filters.query || '').trim()) {
+      return sortPostsForSearch(filtered);
+    }
+    return filtered.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
   }
 
   function daysUntil(iso) {
@@ -896,6 +1083,23 @@
           }
         </div>
 
+        <div class="cc-search-row">
+          <input
+            type="search"
+            class="input cc-search-input"
+            id="calendarSearchInput"
+            placeholder="Search title, product, hook, script, pack, notes..."
+            value="${S.escapeHTML(ui.filters.query || '')}"
+            aria-label="Search calendar posts"
+            autocomplete="off"
+          />
+          <button
+            type="button"
+            class="btn btn-soft cal-search-clear-btn ${String(ui.filters.query || '').trim() ? '' : 'hidden'}"
+            id="calSearchClearBtn"
+          >Clear</button>
+        </div>
+
         <div class="filter-row">
           <select class="filter-select" id="filterPlatform" aria-label="Filter by platform">
             <option value="">All Platforms</option>
@@ -933,17 +1137,227 @@
               .join('')}
           </select>
 
-          ${
-            activeFilterCount
-              ? `<button type="button" class="btn btn-danger-soft btn-sm" id="clearFiltersBtn">Clear (${activeFilterCount})</button>`
-              : ''
-          }
-          <span class="cal-hint">${filteredPosts.length} post${filteredPosts.length === 1 ? '' : 's'} shown</span>
+          <button
+            type="button"
+            class="btn btn-danger-soft btn-sm ${activeFilterCount ? '' : 'hidden'}"
+            id="clearFiltersBtn"
+          >Clear (${activeFilterCount})</button>
+          <span class="cal-hint" id="calPostCount">${filteredPosts.length} post${filteredPosts.length === 1 ? '' : 's'} shown</span>
         </div>
       </section>
 
+      <div id="calSearchBanner"></div>
       <div id="calendarStage"></div>
     `;
+
+    const buildSearchResultCardHTML = (p, todayISO) => {
+      const pt = getPostType(p.postTypeId);
+      const bucket = getPostTimeBucket(p, todayISO);
+      const timeLabel = bucket === 0
+        ? (p.date === todayISO ? 'Today' : 'Upcoming')
+        : bucket === 1
+          ? 'Undated'
+          : 'Past';
+      const productLabel = String(p.productBrand || p.productName || '').trim();
+      const platformLabel = String(p.platformRaw || p.platform || '').trim();
+      const rawSnippet = String(p.hook || p.notes || p.caption || '').replace(/\s+/g, ' ').trim();
+      const snippet = rawSnippet.length > 120 ? `${rawSnippet.slice(0, 117)}...` : rawSnippet;
+      const links = extractPostLinks(p);
+
+      return `
+        <article class="cal-search-card" data-search-post-id="${S.escapeHTML(p.id)}" style="--chip-color:${S.escapeHTML(pt.color)}">
+          <div class="cal-search-card-head" role="button" tabindex="0" data-jump-post="${S.escapeHTML(p.id)}">
+            <div class="cal-search-card-top">
+              <div class="cal-search-card-title">
+                <span>${S.escapeHTML(p.title)}</span>
+                ${p.isSample ? '<span class="stamp-badge stamp-badge-inline">Sample</span>' : ''}
+              </div>
+              <span class="cal-search-date-pill cal-bucket-${bucket}">
+                ${S.escapeHTML(p.date ? S.formatReadableDate(p.date) : 'No date')} &middot; ${timeLabel}
+              </span>
+            </div>
+            <div class="list-post-tags">
+              ${platformLabel ? `<span class="pill-tag pill-platform">${S.escapeHTML(platformLabel)}</span>` : ''}
+              <span class="pill-tag status-${S.escapeHTML(p.status)}">${S.escapeHTML(p.status)}</span>
+              ${productLabel ? `<span class="pill-tag pill-product">${S.escapeHTML(productLabel)}</span>` : ''}
+            </div>
+            ${snippet ? `<p class="cal-search-snippet">${S.escapeHTML(snippet)}</p>` : ''}
+          </div>
+          ${
+            links.length
+              ? `
+                <div class="cal-search-links" aria-label="Links in ${S.escapeHTML(p.title)}">
+                  ${links
+                    .map(
+                      (lk) => `
+                    <div class="cal-link-row">
+                      <div class="cal-link-info">
+                        ${
+                          lk.badge
+                            ? `<span class="link-badge link-badge-${S.escapeHTML(lk.badgeType)}">${S.escapeHTML(lk.badge)}</span>`
+                            : ''
+                        }
+                        <a
+                          class="cal-link-url"
+                          href="${S.escapeHTML(lk.url)}"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="${S.escapeHTML(lk.url)}"
+                        >${S.escapeHTML(lk.display)}</a>
+                      </div>
+                      <button
+                        type="button"
+                        class="btn btn-blue-soft cal-link-copy-btn"
+                        data-copy-link="${S.escapeHTML(lk.url)}"
+                        data-link-badge="${S.escapeHTML(lk.badgeType)}"
+                      >Copy</button>
+                    </div>
+                  `
+                    )
+                    .join('')}
+                </div>
+              `
+              : ''
+          }
+          <div class="cal-search-card-foot">
+            <button type="button" class="btn btn-soft cal-search-open-btn" data-jump-post="${S.escapeHTML(p.id)}">Open Posting Pack</button>
+          </div>
+        </article>
+      `;
+    };
+
+    const restorePreSearchState = () => {
+      const prev = ui.preSearchState;
+      ui.preSearchState = null;
+      if (prev) {
+        const viewChanged = prev.calView && prev.calView !== ui.calView;
+        const anchorChanged = prev.calAnchorDate && prev.calAnchorDate !== ui.calAnchorDate;
+        if (viewChanged) ui.calView = prev.calView;
+        if (anchorChanged) ui.calAnchorDate = prev.calAnchorDate;
+        if (viewChanged || anchorChanged) {
+          renderCalendarView(mount);
+        } else {
+          refreshCalendarResults();
+        }
+        if (typeof prev.scrollY === 'number') {
+          window.requestAnimationFrame(() => window.scrollTo(0, prev.scrollY));
+        }
+        return;
+      }
+      refreshCalendarResults();
+    };
+
+    const refreshCalendarResults = () => {
+      const nextPosts = getFilteredPosts();
+      const nextActiveCount = Object.values(ui.filters).filter((v) => String(v || '').trim()).length;
+      const countEl = document.getElementById('calPostCount');
+      if (countEl) countEl.textContent = `${nextPosts.length} post${nextPosts.length === 1 ? '' : 's'} shown`;
+      const clearAllBtn = document.getElementById('clearFiltersBtn');
+      if (clearAllBtn) {
+        clearAllBtn.textContent = `Clear (${nextActiveCount})`;
+        clearAllBtn.classList.toggle('hidden', nextActiveCount === 0);
+      }
+      const q = String(ui.filters.query || '').trim();
+      const clearSearchBtn = document.getElementById('calSearchClearBtn');
+      if (clearSearchBtn) {
+        clearSearchBtn.classList.toggle('hidden', !q);
+      }
+
+      const banner = document.getElementById('calSearchBanner');
+      const stage = document.getElementById('calendarStage');
+
+      if (q) {
+        const todayISO = S.toISODate(new Date());
+        if (stage) {
+          stage.innerHTML = '';
+          stage.hidden = true;
+        }
+        if (banner) {
+          const groups = [
+            { bucket: 0, label: 'Upcoming', items: nextPosts.filter((p) => getPostTimeBucket(p, todayISO) === 0) },
+            { bucket: 1, label: 'Undated', items: nextPosts.filter((p) => getPostTimeBucket(p, todayISO) === 1) },
+            { bucket: 2, label: 'Past', items: nextPosts.filter((p) => getPostTimeBucket(p, todayISO) === 2) }
+          ].filter((g) => g.items.length > 0);
+
+          banner.innerHTML = `
+            <section class="cal-search-banner" aria-label="Calendar search results">
+              <div class="cal-search-banner-head">
+                <div>
+                  <strong>${nextPosts.length} match${nextPosts.length === 1 ? '' : 'es'} for "${S.escapeHTML(q)}"</strong>
+                  <div class="cal-search-order-note">Upcoming first, then undated, then past</div>
+                </div>
+                <button type="button" class="btn btn-soft cal-search-back-btn" id="calSearchBackBtn">Back to Calendar</button>
+              </div>
+              ${
+                nextPosts.length
+                  ? groups
+                      .map(
+                        (g) => `
+                      <div class="cal-search-group" data-search-group="${g.label.toLowerCase()}">
+                        <div class="cal-search-group-label">${g.label} (${g.items.length})</div>
+                        <div class="cal-search-list">
+                          ${g.items.map((p) => buildSearchResultCardHTML(p, todayISO)).join('')}
+                        </div>
+                      </div>
+                    `
+                      )
+                      .join('')
+                  : `<p class="cal-search-empty">No posts matched "${S.escapeHTML(q)}". Try another word or tap Clear to return to your calendar.</p>`
+              }
+            </section>
+          `;
+
+          const backBtn = document.getElementById('calSearchBackBtn');
+          if (backBtn) {
+            backBtn.addEventListener('click', () => {
+              ui.filters.query = '';
+              const inp = document.getElementById('calendarSearchInput');
+              if (inp) inp.value = '';
+              restorePreSearchState();
+            });
+          }
+
+          banner.querySelectorAll('[data-jump-post]').forEach((el) => {
+            el.addEventListener('click', () => openPostingPackModal(el.dataset.jumpPost));
+            el.addEventListener('keydown', (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                openPostingPackModal(el.dataset.jumpPost);
+              }
+            });
+          });
+
+          banner.querySelectorAll('[data-copy-link]').forEach((btn) => {
+            btn.addEventListener('click', async (e) => {
+              e.stopPropagation();
+              const url = btn.dataset.copyLink || '';
+              const badgeType = btn.dataset.linkBadge || '';
+              await S.copyText(url);
+              const prevText = btn.textContent;
+              btn.textContent = 'Copied!';
+              window.setTimeout(() => {
+                btn.textContent = prevText;
+              }, 1400);
+              if (badgeType === 'affiliate') {
+                showToast('Copied affiliate link!');
+              } else if (badgeType === 'not-affiliate') {
+                showToast('Copied plain Walmart link (not affiliate).');
+              } else {
+                showToast('Link copied!');
+              }
+            });
+          });
+        }
+        return;
+      }
+
+      if (banner) banner.innerHTML = '';
+      if (!stage) return;
+      stage.hidden = false;
+      if (ui.calView === 'month') renderMonthGrid(stage, anchor, nextPosts);
+      else if (ui.calView === 'week') renderWeekGrid(stage, anchor, nextPosts);
+      else renderListView(stage, nextPosts);
+    };
 
     // Bind toolbar controls
     document.getElementById('newPostBtn').addEventListener('click', () => openPostingPackModal(null));
@@ -970,34 +1384,72 @@
       });
     }
 
+    const calSearchInp = document.getElementById('calendarSearchInput');
+    if (calSearchInp) {
+      calSearchInp.addEventListener('input', () => {
+        const prevTrimmed = String(ui.filters.query || '').trim();
+        const nextVal = calSearchInp.value;
+        const nextTrimmed = String(nextVal || '').trim();
+        if (!prevTrimmed && nextTrimmed && !ui.preSearchState) {
+          ui.preSearchState = {
+            calView: ui.calView,
+            calAnchorDate: ui.calAnchorDate,
+            scrollY: window.scrollY || 0
+          };
+        }
+        ui.filters.query = nextVal;
+        if (prevTrimmed && !nextTrimmed) {
+          restorePreSearchState();
+        } else {
+          refreshCalendarResults();
+        }
+      });
+    }
+    const calSearchClearBtn = document.getElementById('calSearchClearBtn');
+    if (calSearchClearBtn) {
+      calSearchClearBtn.addEventListener('click', () => {
+        ui.filters.query = '';
+        if (calSearchInp) {
+          calSearchInp.value = '';
+        }
+        restorePreSearchState();
+      });
+    }
+
     document.getElementById('filterPlatform').addEventListener('change', (e) => {
       ui.filters.platform = e.target.value;
-      renderCalendarView(mount);
+      refreshCalendarResults();
     });
     document.getElementById('filterType').addEventListener('change', (e) => {
       ui.filters.postTypeId = e.target.value;
-      renderCalendarView(mount);
+      refreshCalendarResults();
     });
     document.getElementById('filterPillar').addEventListener('change', (e) => {
       ui.filters.pillar = e.target.value;
-      renderCalendarView(mount);
+      refreshCalendarResults();
     });
     document.getElementById('filterStatus').addEventListener('change', (e) => {
       ui.filters.status = e.target.value;
-      renderCalendarView(mount);
+      refreshCalendarResults();
     });
     const clearBtn = document.getElementById('clearFiltersBtn');
     if (clearBtn) {
       clearBtn.addEventListener('click', () => {
-        ui.filters = { platform: '', postTypeId: '', pillar: '', status: '' };
+        const hadPre = ui.preSearchState;
+        ui.filters = { query: '', platform: '', postTypeId: '', pillar: '', status: '' };
+        ui.preSearchState = null;
+        if (hadPre) {
+          ui.calView = hadPre.calView || ui.calView;
+          ui.calAnchorDate = hadPre.calAnchorDate || ui.calAnchorDate;
+        }
         renderCalendarView(mount);
+        if (hadPre && typeof hadPre.scrollY === 'number') {
+          window.requestAnimationFrame(() => window.scrollTo(0, hadPre.scrollY));
+        }
       });
     }
 
-    const stage = document.getElementById('calendarStage');
-    if (ui.calView === 'month') renderMonthGrid(stage, anchor, filteredPosts);
-    else if (ui.calView === 'week') renderWeekGrid(stage, anchor, filteredPosts);
-    else renderListView(stage, filteredPosts);
+    refreshCalendarResults();
   }
 
   function shiftCalendar(dir) {
@@ -3484,6 +3936,9 @@
       if (res.flaggedMissing) parts.push(`${res.flaggedMissing} flagged missing`);
       showToast(`Sheet import applied (${parts.join(', ') || 'up to date'})!`);
       renderAll();
+      if (window.CloudSync && window.CloudSync.isSignedIn()) {
+        window.CloudSync.syncNow(appState, applyRemoteState, { reason: 'sheet-import' });
+      }
     });
   }
 

@@ -28,6 +28,7 @@
   // Ephemeral filter state for Phase 2 views
   const bUI = {
     dragCollabId: null,
+    collabSearch: '',
     ideaSearch: '',
     ideaPillar: '',
     ideaTag: '',
@@ -35,8 +36,27 @@
     brollUsedFilter: 'all', // 'all' | 'unused' | 'used'
     brollTag: '',
     activeBoard: 'all',
-    resultsFilter: 'all' // 'all' | 'entered' | 'missing'
+    boardSearch: '',
+    resultsFilter: 'all', // 'all' | 'entered' | 'missing'
+    resultsSearch: ''
   };
+
+  function escapeRegex(str) {
+    return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function textMatchesWords(fields, rawQuery) {
+    const q = String(rawQuery || '').trim().toLowerCase();
+    if (!q) return true;
+    const words = q.split(/\s+/).filter(Boolean);
+    const hay = fields.filter(Boolean).join(' ').toLowerCase();
+    return words.every((w) => {
+      if (/^[a-z0-9]/i.test(w)) {
+        return new RegExp(`(?:^|[^a-z0-9])${escapeRegex(w)}`, 'i').test(hay);
+      }
+      return hay.includes(w);
+    });
+  }
 
   function getApp() {
     return window.CreatorApp;
@@ -129,132 +149,185 @@
 
       ${alertsHTML}
 
-      <div class="collab-board-scroll">
-        <div class="collab-board">
-          ${COLLAB_STAGES.map((stage) => {
-            const cards = state.collabs.filter((c) => c.stage === stage);
-            return `
-              <section class="collab-col" data-collab-stage="${S.escapeHTML(stage)}" aria-label="${S.escapeHTML(stage)} stage">
-                <header class="collab-col-head">
-                  <span class="collab-col-title">${S.escapeHTML(stage)}</span>
-                  <span class="tiny-pill">${cards.length}</span>
-                </header>
-                <div class="collab-col-body">
-                  ${
-                    cards.length
-                      ? cards
-                          .map((c) => {
-                            const alert = getCollabAlertLevel(c);
-                            const feeStr = formatMoney(c.flatFee);
-                            return `
-                              <article
-                                class="collab-card"
-                                draggable="true"
-                                data-collab-id="${S.escapeHTML(c.id)}"
-                              >
-                                <div class="collab-card-top" data-open-collab="${S.escapeHTML(c.id)}">
-                                  <div class="collab-brand">${S.escapeHTML(c.brand)}</div>
-                                  ${c.isSample ? '<span class="stamp-badge stamp-badge-inline">Sample</span>' : ''}
-                                </div>
-                                <div class="collab-product" data-open-collab="${S.escapeHTML(c.id)}">${S.escapeHTML(c.product || 'No product listed')}</div>
-                                <div class="collab-card-meta">
-                                  ${feeStr ? `<span class="pill-tag pill-platform">${S.escapeHTML(feeStr)} fee</span>` : ''}
-                                  ${c.commission ? `<span class="pill-tag pill-pillar">${S.escapeHTML(c.commission)} comm.</span>` : ''}
-                                </div>
-                                ${
-                                  c.dueDate
-                                    ? `<div class="collab-due ${alert ? 'due-hot' : ''}">
-                                        Due ${S.escapeHTML(S.formatReadableDate(c.dueDate))}
-                                        ${alert ? ` &bull; ${S.escapeHTML(alert.label)}` : ''}
-                                      </div>`
-                                    : ''
-                                }
-                                <select class="collab-stage-select" data-quick-stage="${S.escapeHTML(c.id)}" aria-label="Change stage for ${S.escapeHTML(c.brand)}">
-                                  ${COLLAB_STAGES.map((st) => `<option value="${S.escapeHTML(st)}" ${c.stage === st ? 'selected' : ''}>${S.escapeHTML(st)}</option>`).join('')}
-                                </select>
-                              </article>
-                            `;
-                          })
-                          .join('')
-                      : `<div class="collab-empty-col">Drop card here</div>`
-                  }
-                </div>
-              </section>
-            `;
-          }).join('')}
+      <section class="calendar-toolbar">
+        <div class="cc-search-row">
+          <input
+            type="search"
+            class="input cc-search-input"
+            id="collabSearchInput"
+            placeholder="Search brand, product, stage, contact, or notes..."
+            value="${S.escapeHTML(bUI.collabSearch)}"
+            aria-label="Search brand collabs"
+          />
+          <button type="button" class="btn btn-soft cal-search-clear-btn ${bUI.collabSearch.trim() ? '' : 'hidden'}" id="collabSearchClearBtn">Clear</button>
+          <span class="cal-hint" id="collabSearchCount"></span>
         </div>
-      </div>
+      </section>
+
+      <div id="collabBoardStage"></div>
     `;
 
-    document.getElementById('newCollabBtn').addEventListener('click', () => openCollabModal(null));
+    const renderCollabsBoard = () => {
+      const stageEl = document.getElementById('collabBoardStage');
+      if (!stageEl) return;
+      const matchingCollabs = (state.collabs || []).filter((c) =>
+        textMatchesWords([c.brand, c.product, c.stage, c.contact, c.deliverables, c.notes, c.commission, c.dueDate], bUI.collabSearch)
+      );
 
-    mount.querySelectorAll('[data-open-collab]').forEach((el) => {
+      const countEl = document.getElementById('collabSearchCount');
+      if (countEl) countEl.textContent = `${matchingCollabs.length} collab${matchingCollabs.length === 1 ? '' : 's'}`;
+      const clearBtn = document.getElementById('collabSearchClearBtn');
+      if (clearBtn) clearBtn.classList.toggle('hidden', !bUI.collabSearch.trim());
+
+      stageEl.innerHTML = `
+        <div class="collab-board-scroll">
+          <div class="collab-board">
+            ${COLLAB_STAGES.map((stage) => {
+              const cards = matchingCollabs.filter((c) => c.stage === stage);
+              return `
+                <section class="collab-col" data-collab-stage="${S.escapeHTML(stage)}" aria-label="${S.escapeHTML(stage)} stage">
+                  <header class="collab-col-head">
+                    <span class="collab-col-title">${S.escapeHTML(stage)}</span>
+                    <span class="tiny-pill">${cards.length}</span>
+                  </header>
+                  <div class="collab-col-body">
+                    ${
+                      cards.length
+                        ? cards
+                            .map((c) => {
+                              const alert = getCollabAlertLevel(c);
+                              const feeStr = formatMoney(c.flatFee);
+                              return `
+                                <article
+                                  class="collab-card"
+                                  draggable="true"
+                                  data-collab-id="${S.escapeHTML(c.id)}"
+                                >
+                                  <div class="collab-card-top" data-open-collab="${S.escapeHTML(c.id)}">
+                                    <div class="collab-brand">${S.escapeHTML(c.brand)}</div>
+                                    ${c.isSample ? '<span class="stamp-badge stamp-badge-inline">Sample</span>' : ''}
+                                  </div>
+                                  <div class="collab-product" data-open-collab="${S.escapeHTML(c.id)}">${S.escapeHTML(c.product || 'No product listed')}</div>
+                                  <div class="collab-card-meta">
+                                    ${feeStr ? `<span class="pill-tag pill-platform">${S.escapeHTML(feeStr)} fee</span>` : ''}
+                                    ${c.commission ? `<span class="pill-tag pill-pillar">${S.escapeHTML(c.commission)} comm.</span>` : ''}
+                                  </div>
+                                  ${
+                                    c.dueDate
+                                      ? `<div class="collab-due ${alert ? 'due-hot' : ''}">
+                                          Due ${S.escapeHTML(S.formatReadableDate(c.dueDate))}
+                                          ${alert ? ` &bull; ${S.escapeHTML(alert.label)}` : ''}
+                                        </div>`
+                                      : ''
+                                  }
+                                  <select class="collab-stage-select" data-quick-stage="${S.escapeHTML(c.id)}" aria-label="Change stage for ${S.escapeHTML(c.brand)}">
+                                    ${COLLAB_STAGES.map((st) => `<option value="${S.escapeHTML(st)}" ${c.stage === st ? 'selected' : ''}>${S.escapeHTML(st)}</option>`).join('')}
+                                  </select>
+                                </article>
+                              `;
+                            })
+                            .join('')
+                        : `<div class="collab-empty-col">${bUI.collabSearch.trim() ? 'No matches' : 'Drop card here'}</div>`
+                    }
+                  </div>
+                </section>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+
+      stageEl.querySelectorAll('[data-open-collab]').forEach((el) => {
+        el.addEventListener('click', () => openCollabModal(el.dataset.openCollab));
+      });
+
+      // Quick stage select (great on phones and keyboards!)
+      stageEl.querySelectorAll('[data-quick-stage]').forEach((sel) => {
+        sel.addEventListener('change', (e) => {
+          e.stopPropagation();
+          const collab = state.collabs.find((c) => c.id === sel.dataset.quickStage);
+          if (!collab) return;
+          collab.stage = sel.value;
+          app.save();
+          if (sel.value === 'Done' && window.Birdie) {
+            app.toast(window.Birdie.Brain.getMessage('collab_moved_done'));
+          } else if (sel.value === 'Vetting' && window.Birdie) {
+            app.toast(window.Birdie.Brain.getMessage('collab_vetting'));
+          } else {
+            app.toast(`Moved ${collab.brand} to ${collab.stage}.`);
+          }
+          app.refresh();
+        });
+      });
+
+      // Drag and drop between columns
+      stageEl.querySelectorAll('.collab-card').forEach((card) => {
+        card.addEventListener('dragstart', (e) => {
+          bUI.dragCollabId = card.dataset.collabId;
+          card.classList.add('dragging');
+          if (e.dataTransfer) {
+            e.dataTransfer.setData('text/plain', card.dataset.collabId);
+            e.dataTransfer.effectAllowed = 'move';
+          }
+        });
+        card.addEventListener('dragend', () => {
+          bUI.dragCollabId = null;
+          card.classList.remove('dragging');
+          stageEl.querySelectorAll('.drag-over').forEach((z) => z.classList.remove('drag-over'));
+        });
+      });
+
+      stageEl.querySelectorAll('.collab-col').forEach((col) => {
+        col.addEventListener('dragover', (e) => {
+          e.preventDefault();
+          col.classList.add('drag-over');
+        });
+        col.addEventListener('dragleave', (e) => {
+          if (!col.contains(e.relatedTarget)) col.classList.remove('drag-over');
+        });
+        col.addEventListener('drop', (e) => {
+          e.preventDefault();
+          col.classList.remove('drag-over');
+          const id = (e.dataTransfer && e.dataTransfer.getData('text/plain')) || bUI.dragCollabId;
+          const nextStage = col.dataset.collabStage;
+          const collab = state.collabs.find((c) => c.id === id);
+          if (!collab || !nextStage || collab.stage === nextStage) return;
+          collab.stage = nextStage;
+          app.save();
+          if (nextStage === 'Done' && window.Birdie) {
+            app.toast(window.Birdie.Brain.getMessage('collab_moved_done'));
+          } else if (nextStage === 'Vetting' && window.Birdie) {
+            app.toast(window.Birdie.Brain.getMessage('collab_vetting'));
+          } else {
+            app.toast(`Moved ${collab.brand} to ${nextStage}.`);
+          }
+          app.refresh();
+        });
+      });
+    };
+
+    document.getElementById('newCollabBtn').addEventListener('click', () => openCollabModal(null));
+    mount.querySelectorAll('.collab-alert-strip [data-open-collab]').forEach((el) => {
       el.addEventListener('click', () => openCollabModal(el.dataset.openCollab));
     });
 
-    // Quick stage select (great on phones and keyboards!)
-    mount.querySelectorAll('[data-quick-stage]').forEach((sel) => {
-      sel.addEventListener('change', (e) => {
-        e.stopPropagation();
-        const collab = state.collabs.find((c) => c.id === sel.dataset.quickStage);
-        if (!collab) return;
-        collab.stage = sel.value;
-        app.save();
-        if (sel.value === 'Done' && window.Birdie) {
-          app.toast(window.Birdie.Brain.getMessage('collab_moved_done'));
-        } else if (sel.value === 'Vetting' && window.Birdie) {
-          app.toast(window.Birdie.Brain.getMessage('collab_vetting'));
-        } else {
-          app.toast(`Moved ${collab.brand} to ${collab.stage}.`);
-        }
-        app.refresh();
+    const collabSearchInp = document.getElementById('collabSearchInput');
+    if (collabSearchInp) {
+      collabSearchInp.addEventListener('input', () => {
+        bUI.collabSearch = collabSearchInp.value;
+        renderCollabsBoard();
       });
-    });
+    }
+    const collabClearBtn = document.getElementById('collabSearchClearBtn');
+    if (collabClearBtn) {
+      collabClearBtn.addEventListener('click', () => {
+        bUI.collabSearch = '';
+        if (collabSearchInp) collabSearchInp.value = '';
+        renderCollabsBoard();
+      });
+    }
 
-    // Drag and drop between columns
-    mount.querySelectorAll('.collab-card').forEach((card) => {
-      card.addEventListener('dragstart', (e) => {
-        bUI.dragCollabId = card.dataset.collabId;
-        card.classList.add('dragging');
-        if (e.dataTransfer) {
-          e.dataTransfer.setData('text/plain', card.dataset.collabId);
-          e.dataTransfer.effectAllowed = 'move';
-        }
-      });
-      card.addEventListener('dragend', () => {
-        bUI.dragCollabId = null;
-        card.classList.remove('dragging');
-        mount.querySelectorAll('.drag-over').forEach((z) => z.classList.remove('drag-over'));
-      });
-    });
-
-    mount.querySelectorAll('.collab-col').forEach((col) => {
-      col.addEventListener('dragover', (e) => {
-        e.preventDefault();
-        col.classList.add('drag-over');
-      });
-      col.addEventListener('dragleave', (e) => {
-        if (!col.contains(e.relatedTarget)) col.classList.remove('drag-over');
-      });
-      col.addEventListener('drop', (e) => {
-        e.preventDefault();
-        col.classList.remove('drag-over');
-        const id = (e.dataTransfer && e.dataTransfer.getData('text/plain')) || bUI.dragCollabId;
-        const nextStage = col.dataset.collabStage;
-        const collab = state.collabs.find((c) => c.id === id);
-        if (!collab || !nextStage || collab.stage === nextStage) return;
-        collab.stage = nextStage;
-        app.save();
-        if (nextStage === 'Done' && window.Birdie) {
-          app.toast(window.Birdie.Brain.getMessage('collab_moved_done'));
-        } else if (nextStage === 'Vetting' && window.Birdie) {
-          app.toast(window.Birdie.Brain.getMessage('collab_vetting'));
-        } else {
-          app.toast(`Moved ${collab.brand} to ${nextStage}.`);
-        }
-        app.refresh();
-      });
-    });
+    renderCollabsBoard();
   }
 
   function openCollabModal(collabId) {
@@ -418,19 +491,6 @@
       new Set(state.ideas.flatMap((i) => (Array.isArray(i.tags) ? i.tags : [])))
     ).sort();
 
-    const q = bUI.ideaSearch.trim().toLowerCase();
-    const filtered = state.ideas.filter((idea) => {
-      const titleText = (idea.title || idea.text || '').toLowerCase();
-      const hookText = (idea.hook || '').toLowerCase();
-      const tags = Array.isArray(idea.tags) ? idea.tags : [];
-      if (q && !titleText.includes(q) && !hookText.includes(q) && !tags.some((t) => t.toLowerCase().includes(q))) {
-        return false;
-      }
-      if (bUI.ideaPillar && idea.pillar !== bUI.ideaPillar) return false;
-      if (bUI.ideaTag && !tags.includes(bUI.ideaTag)) return false;
-      return true;
-    });
-
     mount.innerHTML = `
       <div class="page-header">
         <div>
@@ -451,139 +511,163 @@
             <option value="">All Tags</option>
             ${allTags.map((tg) => `<option value="${S.escapeHTML(tg)}" ${bUI.ideaTag === tg ? 'selected' : ''}>#${S.escapeHTML(tg)}</option>`).join('')}
           </select>
-          ${
-            bUI.ideaSearch || bUI.ideaPillar || bUI.ideaTag
-              ? `<button type="button" class="btn btn-danger-soft btn-sm" id="clearIdeaFiltersBtn">Clear</button>`
-              : ''
-          }
-          <span class="cal-hint">${filtered.length} idea${filtered.length === 1 ? '' : 's'}</span>
+          <button type="button" class="btn btn-danger-soft btn-sm ${bUI.ideaSearch || bUI.ideaPillar || bUI.ideaTag ? '' : 'hidden'}" id="clearIdeaFiltersBtn">Clear</button>
+          <span class="cal-hint" id="ideasSearchCount"></span>
         </div>
       </section>
 
-      ${
-        filtered.length
-          ? `<div class="notes-grid">
-              ${filtered
-                .map((idea) => {
-                  const title = idea.title || idea.text || 'Untitled Idea';
-                  const tags = Array.isArray(idea.tags) ? idea.tags : [];
-                  return `
-                    <article class="note-card">
-                      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
-                        <div class="note-text" data-edit-idea="${S.escapeHTML(idea.id)}" style="cursor:pointer;">${S.escapeHTML(title)}</div>
-                        ${idea.isSample ? '<span class="stamp-badge stamp-badge-inline">Sample</span>' : ''}
-                      </div>
-                      ${
-                        idea.hook && idea.hook !== title
-                          ? `<div class="idea-hook-quote">&ldquo;${S.escapeHTML(idea.hook)}&rdquo;</div>`
-                          : ''
-                      }
-                      <div style="display:flex;gap:5px;flex-wrap:wrap;">
-                        ${idea.pillar ? `<span class="pill-tag pill-pillar">${S.escapeHTML(idea.pillar)}</span>` : ''}
-                        ${tags.map((tg) => `<span class="pill-tag pill-platform">#${S.escapeHTML(tg)}</span>`).join('')}
-                      </div>
-                      <div class="note-footer" style="margin-top:auto;padding-top:8px;border-top:1px dashed var(--color-tan);">
-                        <button type="button" class="btn btn-blue-soft btn-sm" data-turn-post="${S.escapeHTML(idea.id)}">Turn into Post &rarr;</button>
-                        <div style="display:flex;gap:6px;">
-                          <button type="button" class="btn btn-soft btn-sm" data-edit-idea="${S.escapeHTML(idea.id)}">Edit</button>
-                          <button type="button" class="btn btn-danger-soft btn-sm" data-del-idea="${S.escapeHTML(idea.id)}" aria-label="Delete idea">&times;</button>
-                        </div>
-                      </div>
-                    </article>
-                  `;
-                })
-                .join('')}
-            </div>`
-          : `<div class="empty-state">
-              <h3>No ideas match right now</h3>
-              <p>Add a fresh hook above or tap the red <strong>Idea!</strong> button from anywhere.</p>
-              <button type="button" class="btn btn-primary" id="emptyIdeaBtn">+ New Idea / Hook</button>
-            </div>`
-      }
+      <div id="ideasResultsStage"></div>
     `;
 
+    const renderIdeasStage = () => {
+      const stageEl = document.getElementById('ideasResultsStage');
+      if (!stageEl) return;
+      const q = bUI.ideaSearch.trim();
+      const filtered = state.ideas.filter((idea) => {
+        const tags = Array.isArray(idea.tags) ? idea.tags : [];
+        if (q && !textMatchesWords([idea.title || idea.text, idea.hook, idea.pillar, tags.join(' ')], q)) {
+          return false;
+        }
+        if (bUI.ideaPillar && idea.pillar !== bUI.ideaPillar) return false;
+        if (bUI.ideaTag && !tags.includes(bUI.ideaTag)) return false;
+        return true;
+      });
+
+      const countEl = document.getElementById('ideasSearchCount');
+      if (countEl) countEl.textContent = `${filtered.length} idea${filtered.length === 1 ? '' : 's'}`;
+      const clrBtn = document.getElementById('clearIdeaFiltersBtn');
+      if (clrBtn) clrBtn.classList.toggle('hidden', !(bUI.ideaSearch || bUI.ideaPillar || bUI.ideaTag));
+
+      stageEl.innerHTML = filtered.length
+        ? `<div class="notes-grid">
+            ${filtered
+              .map((idea) => {
+                const title = idea.title || idea.text || 'Untitled Idea';
+                const tags = Array.isArray(idea.tags) ? idea.tags : [];
+                return `
+                  <article class="note-card">
+                    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
+                      <div class="note-text" data-edit-idea="${S.escapeHTML(idea.id)}" style="cursor:pointer;">${S.escapeHTML(title)}</div>
+                      ${idea.isSample ? '<span class="stamp-badge stamp-badge-inline">Sample</span>' : ''}
+                    </div>
+                    ${
+                      idea.hook && idea.hook !== title
+                        ? `<div class="idea-hook-quote">&ldquo;${S.escapeHTML(idea.hook)}&rdquo;</div>`
+                        : ''
+                    }
+                    <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                      ${idea.pillar ? `<span class="pill-tag pill-pillar">${S.escapeHTML(idea.pillar)}</span>` : ''}
+                      ${tags.map((tg) => `<span class="pill-tag pill-platform">#${S.escapeHTML(tg)}</span>`).join('')}
+                    </div>
+                    <div class="note-footer" style="margin-top:auto;padding-top:8px;border-top:1px dashed var(--color-tan);">
+                      <button type="button" class="btn btn-blue-soft btn-sm" data-turn-post="${S.escapeHTML(idea.id)}">Turn into Post &rarr;</button>
+                      <div style="display:flex;gap:6px;">
+                        <button type="button" class="btn btn-soft btn-sm" data-edit-idea="${S.escapeHTML(idea.id)}">Edit</button>
+                        <button type="button" class="btn btn-danger-soft btn-sm" data-del-idea="${S.escapeHTML(idea.id)}" aria-label="Delete idea">&times;</button>
+                      </div>
+                    </div>
+                  </article>
+                `;
+              })
+              .join('')}
+          </div>`
+        : `<div class="empty-state">
+            <h3>No ideas match right now</h3>
+            <p>Add a fresh hook above or tap the red <strong>Idea!</strong> button from anywhere.</p>
+            <button type="button" class="btn btn-primary" id="emptyIdeaBtn">+ New Idea / Hook</button>
+          </div>`;
+
+      const emptyBtn = document.getElementById('emptyIdeaBtn');
+      if (emptyBtn) emptyBtn.addEventListener('click', () => openIdeaModal(null));
+
+      stageEl.querySelectorAll('[data-edit-idea]').forEach((el) => {
+        el.addEventListener('click', () => openIdeaModal(el.dataset.editIdea));
+      });
+
+      stageEl.querySelectorAll('[data-turn-post]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idea = state.ideas.find((i) => i.id === btn.dataset.turnPost);
+          if (!idea) return;
+          const title = idea.title || idea.text || 'New Idea Post';
+          const post = {
+            id: S.uid('post'),
+            isSample: false,
+            title: title.slice(0, 70),
+            date: S.toISODate(new Date()),
+            platform: state.settings.platforms[0] || 'TikTok',
+            postTypeId: (state.settings.postTypes[0] && state.settings.postTypes[0].id) || 'regular',
+            pillar: idea.pillar || state.settings.pillars[0] || 'Nostalgia & Rediscovery',
+            status: 'Idea',
+            hook: idea.hook || idea.text || title,
+            script: '',
+            onScreenText: '',
+            caption: '',
+            hashtags: '',
+            seoKeywords: '',
+            altText: '',
+            productLink: '',
+            notes: 'Created from Idea & Hook Bank.'
+          };
+          state.posts.push(post);
+          app.save();
+          app.toast('Turned into a calendar post!');
+          app.openPostingPack(post.id);
+          app.refresh();
+        });
+      });
+
+      stageEl.querySelectorAll('[data-del-idea]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idea = state.ideas.find((i) => i.id === btn.dataset.delIdea);
+          if (!idea) return;
+          const label = idea.title || idea.text || 'this idea';
+          if (!window.confirm(`Delete "${label}"? This cannot be undone.`)) return;
+          state.ideas = state.ideas.filter((i) => i.id !== btn.dataset.delIdea);
+          app.save();
+          app.toast('Idea deleted.');
+          app.refresh();
+        });
+      });
+    };
+
     document.getElementById('newIdeaBankBtn').addEventListener('click', () => openIdeaModal(null));
-    const emptyBtn = document.getElementById('emptyIdeaBtn');
-    if (emptyBtn) emptyBtn.addEventListener('click', () => openIdeaModal(null));
 
     const searchInp = document.getElementById('ideaSearchInput');
-    searchInp.addEventListener('input', () => {
-      bUI.ideaSearch = searchInp.value;
-      renderIdeasBankView(mount);
-      // Restore focus & cursor at end
-      const nextInp = document.getElementById('ideaSearchInput');
-      if (nextInp) {
-        nextInp.focus();
-        nextInp.setSelectionRange(nextInp.value.length, nextInp.value.length);
-      }
-    });
+    if (searchInp) {
+      searchInp.addEventListener('input', () => {
+        bUI.ideaSearch = searchInp.value;
+        renderIdeasStage();
+      });
+    }
 
-    document.getElementById('ideaPillarFilter').addEventListener('change', (e) => {
-      bUI.ideaPillar = e.target.value;
-      renderIdeasBankView(mount);
-    });
-    document.getElementById('ideaTagFilter').addEventListener('change', (e) => {
-      bUI.ideaTag = e.target.value;
-      renderIdeasBankView(mount);
-    });
+    const pillarSel = document.getElementById('ideaPillarFilter');
+    if (pillarSel) {
+      pillarSel.addEventListener('change', (e) => {
+        bUI.ideaPillar = e.target.value;
+        renderIdeasStage();
+      });
+    }
+    const tagSel = document.getElementById('ideaTagFilter');
+    if (tagSel) {
+      tagSel.addEventListener('change', (e) => {
+        bUI.ideaTag = e.target.value;
+        renderIdeasStage();
+      });
+    }
     const clr = document.getElementById('clearIdeaFiltersBtn');
     if (clr) {
       clr.addEventListener('click', () => {
         bUI.ideaSearch = '';
         bUI.ideaPillar = '';
         bUI.ideaTag = '';
-        renderIdeasBankView(mount);
+        if (searchInp) searchInp.value = '';
+        if (pillarSel) pillarSel.value = '';
+        if (tagSel) tagSel.value = '';
+        renderIdeasStage();
       });
     }
 
-    mount.querySelectorAll('[data-edit-idea]').forEach((el) => {
-      el.addEventListener('click', () => openIdeaModal(el.dataset.editIdea));
-    });
-
-    mount.querySelectorAll('[data-turn-post]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const idea = state.ideas.find((i) => i.id === btn.dataset.turnPost);
-        if (!idea) return;
-        const title = idea.title || idea.text || 'New Idea Post';
-        const post = {
-          id: S.uid('post'),
-          isSample: false,
-          title: title.slice(0, 70),
-          date: S.toISODate(new Date()),
-          platform: state.settings.platforms[0] || 'TikTok',
-          postTypeId: (state.settings.postTypes[0] && state.settings.postTypes[0].id) || 'regular',
-          pillar: idea.pillar || state.settings.pillars[0] || 'Nostalgia & Rediscovery',
-          status: 'Idea',
-          hook: idea.hook || idea.text || title,
-          script: '',
-          onScreenText: '',
-          caption: '',
-          hashtags: '',
-          seoKeywords: '',
-          altText: '',
-          productLink: '',
-          notes: 'Created from Idea & Hook Bank.'
-        };
-        state.posts.push(post);
-        app.save();
-        app.toast('Turned into a calendar post!');
-        app.openPostingPack(post.id);
-        app.refresh();
-      });
-    });
-
-    mount.querySelectorAll('[data-del-idea]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const idea = state.ideas.find((i) => i.id === btn.dataset.delIdea);
-        if (!idea) return;
-        const label = idea.title || idea.text || 'this idea';
-        if (!window.confirm(`Delete "${label}"? This cannot be undone.`)) return;
-        state.ideas = state.ideas.filter((i) => i.id !== btn.dataset.delIdea);
-        app.save();
-        app.toast('Idea deleted.');
-        app.refresh();
-      });
-    });
+    renderIdeasStage();
   }
 
   function openIdeaModal(ideaId) {
@@ -908,11 +992,6 @@
       new Set(['Hooks I Love', 'Vintage Aesthetics', ...state.boards.map((p) => p.board || 'General')])
     );
 
-    const visiblePins =
-      bUI.activeBoard === 'all'
-        ? state.boards
-        : state.boards.filter((p) => (p.board || 'General') === bUI.activeBoard);
-
     mount.innerHTML = `
       <div class="page-header">
         <div>
@@ -921,6 +1000,21 @@
         </div>
         <button type="button" class="btn btn-primary" id="newPinBtn">+ Save Inspiration Pin</button>
       </div>
+
+      <section class="calendar-toolbar cc-tab-search-bar" aria-label="Search inspiration pins">
+        <div class="cc-search-row">
+          <input
+            type="search"
+            class="input cc-search-input"
+            id="boardSearchInput"
+            placeholder="Search pins by title, board, notes, or link..."
+            value="${S.escapeHTML(bUI.boardSearch || '')}"
+            aria-label="Search inspiration pins"
+          />
+          <button type="button" class="btn btn-soft btn-sm ${bUI.boardSearch ? '' : 'hidden'}" id="boardSearchClearBtn">Clear</button>
+          <span class="cal-hint" id="boardSearchCount"></span>
+        </div>
+      </section>
 
       <div class="board-chip-row">
         <button type="button" class="board-chip ${bUI.activeBoard === 'all' ? 'active' : ''}" data-board="all">All Boards (${state.boards.length})</button>
@@ -932,47 +1026,96 @@
           .join('')}
       </div>
 
-      ${
-        visiblePins.length
-          ? `<div class="pin-masonry">
-              ${visiblePins
-                .map(
-                  (pin) => `
-                <article class="pin-card">
-                  ${
-                    pin.image
-                      ? `<img src="${S.escapeHTML(pin.image)}" alt="${S.escapeHTML(pin.title)}" class="pin-image" loading="lazy" />`
-                      : `<div class="pin-placeholder"><span>&#10022; ${S.escapeHTML(pin.board || 'Inspiration')}</span></div>`
-                  }
-                  <div class="pin-body">
-                    <div class="pin-board-label">${S.escapeHTML(pin.board || 'General')}</div>
-                    <h3 class="pin-title">${S.escapeHTML(pin.title)}</h3>
-                    ${pin.note ? `<p class="pin-note">${S.escapeHTML(pin.note)}</p>` : ''}
-                    <div class="pin-actions">
-                      ${
-                        pin.link
-                          ? `<a href="${S.escapeHTML(sanitizeHttpUrl(pin.link))}" target="_blank" rel="noopener noreferrer" class="btn btn-blue-soft btn-sm">Open Video Link &nearr;</a>`
-                          : ''
-                      }
-                      <button type="button" class="btn btn-danger-soft btn-sm" data-del-pin="${S.escapeHTML(pin.id)}" aria-label="Delete pin">&times;</button>
-                    </div>
-                  </div>
-                </article>
-              `
-                )
-                .join('')}
-            </div>`
-          : `<div class="empty-state">
-              <h3>Your board is ready for treasures</h3>
-              <p>Save any video link with a title, why you love it, and an optional image URL or screenshot from your laptop.</p>
-              <button type="button" class="btn btn-primary" id="emptyPinBtn">+ Save First Pin</button>
-            </div>`
-      }
+      <div id="boardsPinsStage"></div>
     `;
 
+    const renderPinsStage = () => {
+      const stage = document.getElementById('boardsPinsStage');
+      if (!stage) return;
+      const inBoard =
+        bUI.activeBoard === 'all'
+          ? state.boards
+          : state.boards.filter((p) => (p.board || 'General') === bUI.activeBoard);
+      const visiblePins = inBoard.filter((p) =>
+        textMatchesWords([p.title, p.note, p.board, p.link], bUI.boardSearch)
+      );
+      const countEl = document.getElementById('boardSearchCount');
+      if (countEl) countEl.textContent = `${visiblePins.length} pin${visiblePins.length === 1 ? '' : 's'}`;
+      const clearBtn = document.getElementById('boardSearchClearBtn');
+      if (clearBtn) clearBtn.classList.toggle('hidden', !String(bUI.boardSearch || '').trim());
+
+      stage.innerHTML = visiblePins.length
+        ? `<div class="pin-masonry">
+            ${visiblePins
+              .map(
+                (pin) => `
+              <article class="pin-card">
+                ${
+                  pin.image
+                    ? `<img src="${S.escapeHTML(pin.image)}" alt="${S.escapeHTML(pin.title)}" class="pin-image" loading="lazy" />`
+                    : `<div class="pin-placeholder"><span>&#10022; ${S.escapeHTML(pin.board || 'Inspiration')}</span></div>`
+                }
+                <div class="pin-body">
+                  <div class="pin-board-label">${S.escapeHTML(pin.board || 'General')}</div>
+                  <h3 class="pin-title">${S.escapeHTML(pin.title)}</h3>
+                  ${pin.note ? `<p class="pin-note">${S.escapeHTML(pin.note)}</p>` : ''}
+                  <div class="pin-actions">
+                    ${
+                      pin.link
+                        ? `<a href="${S.escapeHTML(sanitizeHttpUrl(pin.link))}" target="_blank" rel="noopener noreferrer" class="btn btn-blue-soft btn-sm">Open Video Link &nearr;</a>`
+                        : ''
+                    }
+                    <button type="button" class="btn btn-danger-soft btn-sm" data-del-pin="${S.escapeHTML(pin.id)}" aria-label="Delete pin">&times;</button>
+                  </div>
+                </div>
+              </article>
+            `
+              )
+              .join('')}
+          </div>`
+        : `<div class="empty-state">
+            <h3>${bUI.boardSearch ? 'No matching pins' : 'Your board is ready for treasures'}</h3>
+            <p>${bUI.boardSearch ? 'Try a different keyword or tap Clear to see all pins.' : 'Save any video link with a title, why you love it, and an optional image URL or screenshot from your laptop.'}</p>
+            ${bUI.boardSearch ? '' : '<button type="button" class="btn btn-primary" id="emptyPinBtn">+ Save First Pin</button>'}
+          </div>`;
+
+      const emp = document.getElementById('emptyPinBtn');
+      if (emp) emp.addEventListener('click', () => openPinModal(boardNames));
+
+      stage.querySelectorAll('[data-del-pin]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const pin = state.boards.find((p) => p.id === btn.dataset.delPin);
+          if (!pin) return;
+          const label = pin.title || 'this pin';
+          if (!window.confirm(`Delete "${label}"? This cannot be undone.`)) return;
+          state.boards = state.boards.filter((p) => p.id !== btn.dataset.delPin);
+          app.save();
+          app.toast('Pin deleted.');
+          renderBoardsView(mount);
+        });
+      });
+    };
+
     document.getElementById('newPinBtn').addEventListener('click', () => openPinModal(boardNames));
-    const emp = document.getElementById('emptyPinBtn');
-    if (emp) emp.addEventListener('click', () => openPinModal(boardNames));
+
+    const boardSearchInp = document.getElementById('boardSearchInput');
+    if (boardSearchInp) {
+      boardSearchInp.addEventListener('input', () => {
+        bUI.boardSearch = boardSearchInp.value;
+        renderPinsStage();
+      });
+    }
+    const boardSearchClearBtn = document.getElementById('boardSearchClearBtn');
+    if (boardSearchClearBtn) {
+      boardSearchClearBtn.addEventListener('click', () => {
+        bUI.boardSearch = '';
+        if (boardSearchInp) {
+          boardSearchInp.value = '';
+          boardSearchInp.focus();
+        }
+        renderPinsStage();
+      });
+    }
 
     mount.querySelectorAll('[data-board]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -981,18 +1124,7 @@
       });
     });
 
-    mount.querySelectorAll('[data-del-pin]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const pin = state.boards.find((p) => p.id === btn.dataset.delPin);
-        if (!pin) return;
-        const label = pin.title || 'this pin';
-        if (!window.confirm(`Delete "${label}"? This cannot be undone.`)) return;
-        state.boards = state.boards.filter((p) => p.id !== btn.dataset.delPin);
-        app.save();
-        app.toast('Pin deleted.');
-        renderBoardsView(mount);
-      });
-    });
+    renderPinsStage();
   }
 
   function resizeImageToDataUrl(file, callback) {
@@ -1169,7 +1301,7 @@
       }))
       .sort((a, b) => (b.views ?? -1) - (a.views ?? -1));
 
-    const visiblePosts =
+    const baseVisiblePosts = () =>
       bUI.resultsFilter === 'entered'
         ? postsWithData
         : bUI.resultsFilter === 'missing'
@@ -1287,79 +1419,27 @@
           </div>
         </div>
 
-        ${
-          visiblePosts.length
-            ? `<div class="results-table-wrap">
-                <table class="results-table">
-                  <thead>
-                    <tr>
-                      <th>Post</th>
-                      <th>Views</th>
-                      <th>Likes</th>
-                      <th>Comments</th>
-                      <th>Shares</th>
-                      <th>Saves</th>
-                      <th>Earnings ($)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${visiblePosts
-                      .map((p) => {
-                        const m = p.metrics || {};
-                        const cell = (key) => `
-                          <td>
-                            <input
-                              type="number"
-                              min="0"
-                              step="${key === 'earnings' ? '0.01' : '1'}"
-                              class="metric-input"
-                              placeholder="—"
-                              data-metric-post="${S.escapeHTML(p.id)}"
-                              data-metric-key="${key}"
-                              value="${hasEnteredMetric(m[key]) ? S.escapeHTML(m[key]) : ''}"
-                              aria-label="${key} for ${S.escapeHTML(p.title)}"
-                            />
-                          </td>
-                        `;
-                        return `
-                          <tr>
-                            <td>
-                              <div class="metric-post-name">${S.escapeHTML(p.title)}</div>
-                              <div class="metric-post-sub">
-                                ${S.escapeHTML(p.platform)} &bull; ${S.escapeHTML(p.pillar)}
-                                ${p.isSample ? ' &bull; Sample' : ''}
-                              </div>
-                            </td>
-                            ${cell('views')}
-                            ${cell('likes')}
-                            ${cell('comments')}
-                            ${cell('shares')}
-                            ${cell('saves')}
-                            ${cell('earnings')}
-                          </tr>
-                        `;
-                      })
-                      .join('')}
-                  </tbody>
-                </table>
-              </div>
-              <div style="margin-top:12px;display:flex;justify-content:flex-end;">
-                <button type="button" class="btn btn-primary btn-sm" id="saveAllMetricsBtn">Save Numbers &amp; Refresh Totals</button>
-              </div>`
-            : `<p style="margin:0;color:var(--color-brown-soft);font-weight:700;">No posts in this filter.</p>`
-        }
+        <div class="cc-search-row" style="margin:10px 0 12px;">
+          <input
+            type="search"
+            class="input cc-search-input"
+            id="resultsSearchInput"
+            placeholder="Search posts by title, product, platform, pillar, or hook..."
+            value="${S.escapeHTML(bUI.resultsSearch)}"
+            aria-label="Search posts in results tracker"
+          />
+          <button type="button" class="btn btn-soft cal-search-clear-btn ${bUI.resultsSearch.trim() ? '' : 'hidden'}" id="resultsSearchClearBtn">Clear</button>
+          <span class="cal-hint" id="resultsSearchCount"></span>
+        </div>
+
+        <div id="resultsTableStage"></div>
       </section>
     `;
 
-    mount.querySelectorAll('[data-rfilter]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        bUI.resultsFilter = btn.dataset.rfilter;
-        renderResultsView(mount);
-      });
-    });
-
     const saveMetrics = () => {
-      mount.querySelectorAll('[data-metric-post]').forEach((inp) => {
+      const stageEl = document.getElementById('resultsTableStage');
+      if (!stageEl) return;
+      stageEl.querySelectorAll('[data-metric-post]').forEach((inp) => {
         const post = state.posts.find((p) => p.id === inp.dataset.metricPost);
         if (!post) return;
         if (!post.metrics) post.metrics = {};
@@ -1369,18 +1449,119 @@
       app.save();
     };
 
-    mount.querySelectorAll('[data-metric-post]').forEach((inp) => {
-      inp.addEventListener('change', saveMetrics);
+    const renderResultsTable = () => {
+      const stageEl = document.getElementById('resultsTableStage');
+      if (!stageEl) return;
+      const visiblePosts = baseVisiblePosts().filter((p) =>
+        textMatchesWords([p.title, p.productBrand, p.productName, p.platform, p.platformRaw, p.pillar, p.status, p.hook, p.notes, p.date], bUI.resultsSearch)
+      );
+
+      const countEl = document.getElementById('resultsSearchCount');
+      if (countEl) countEl.textContent = `${visiblePosts.length} post${visiblePosts.length === 1 ? '' : 's'}`;
+      const clearBtn = document.getElementById('resultsSearchClearBtn');
+      if (clearBtn) clearBtn.classList.toggle('hidden', !bUI.resultsSearch.trim());
+
+      stageEl.innerHTML = visiblePosts.length
+        ? `<div class="results-table-wrap">
+            <table class="results-table">
+              <thead>
+                <tr>
+                  <th>Post</th>
+                  <th>Views</th>
+                  <th>Likes</th>
+                  <th>Comments</th>
+                  <th>Shares</th>
+                  <th>Saves</th>
+                  <th>Earnings ($)</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${visiblePosts
+                  .map((p) => {
+                    const m = p.metrics || {};
+                    const cell = (key) => `
+                      <td>
+                        <input
+                          type="number"
+                          min="0"
+                          step="${key === 'earnings' ? '0.01' : '1'}"
+                          class="metric-input"
+                          placeholder="—"
+                          data-metric-post="${S.escapeHTML(p.id)}"
+                          data-metric-key="${key}"
+                          value="${hasEnteredMetric(m[key]) ? S.escapeHTML(m[key]) : ''}"
+                          aria-label="${key} for ${S.escapeHTML(p.title)}"
+                        />
+                      </td>
+                    `;
+                    return `
+                      <tr>
+                        <td>
+                          <div class="metric-post-name">${S.escapeHTML(p.title)}</div>
+                          <div class="metric-post-sub">
+                            ${S.escapeHTML(p.platform)} &bull; ${S.escapeHTML(p.pillar)}
+                            ${p.isSample ? ' &bull; Sample' : ''}
+                          </div>
+                        </td>
+                        ${cell('views')}
+                        ${cell('likes')}
+                        ${cell('comments')}
+                        ${cell('shares')}
+                        ${cell('saves')}
+                        ${cell('earnings')}
+                      </tr>
+                    `;
+                  })
+                  .join('')}
+              </tbody>
+            </table>
+          </div>
+          <div style="margin-top:12px;display:flex;justify-content:flex-end;">
+            <button type="button" class="btn btn-primary btn-sm" id="saveAllMetricsBtn">Save Numbers &amp; Refresh Totals</button>
+          </div>`
+        : `<p style="margin:0;color:var(--color-brown-soft);font-weight:700;">No posts in this filter.</p>`;
+
+      stageEl.querySelectorAll('[data-metric-post]').forEach((inp) => {
+        inp.addEventListener('change', saveMetrics);
+      });
+
+      const saveBtn = document.getElementById('saveAllMetricsBtn');
+      if (saveBtn) {
+        saveBtn.addEventListener('click', () => {
+          saveMetrics();
+          app.toast('Results saved! Totals updated from your real numbers.');
+          renderResultsView(mount);
+        });
+      }
+    };
+
+    mount.querySelectorAll('[data-rfilter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        bUI.resultsFilter = btn.dataset.rfilter;
+        mount.querySelectorAll('[data-rfilter]').forEach((b) => {
+          b.classList.toggle('active', b.dataset.rfilter === bUI.resultsFilter);
+        });
+        renderResultsTable();
+      });
     });
 
-    const saveBtn = document.getElementById('saveAllMetricsBtn');
-    if (saveBtn) {
-      saveBtn.addEventListener('click', () => {
-        saveMetrics();
-        app.toast('Results saved! Totals updated from your real numbers.');
-        renderResultsView(mount);
+    const resultsSearchInp = document.getElementById('resultsSearchInput');
+    if (resultsSearchInp) {
+      resultsSearchInp.addEventListener('input', () => {
+        bUI.resultsSearch = resultsSearchInp.value;
+        renderResultsTable();
       });
     }
+    const resultsClearBtn = document.getElementById('resultsSearchClearBtn');
+    if (resultsClearBtn) {
+      resultsClearBtn.addEventListener('click', () => {
+        bUI.resultsSearch = '';
+        if (resultsSearchInp) resultsSearchInp.value = '';
+        renderResultsTable();
+      });
+    }
+
+    renderResultsTable();
 
     const mkBtn = document.getElementById('openMediaKitBtn');
     if (mkBtn) {
