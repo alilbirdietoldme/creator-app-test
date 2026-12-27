@@ -242,42 +242,31 @@
   function renderScrubberView(mount) {
     mount.innerHTML = `
       <section class="scrubber-view" aria-label="Comment Scrubber">
-        <div class="scrubber-view-head">
-          <div>
-            <h1 class="scrubber-view-title">Comment Scrubber</h1>
-            <p class="scrubber-view-sub">Scrub comments, spot pain points, and make Birdie Reports right inside Command Center.</p>
-          </div>
-          <div class="scrubber-view-actions">
-            <button type="button" class="btn btn-soft btn-sm" id="scrubberReloadBtn">Reload</button>
-            <a href="${COMMENT_SCRUBBER_URL}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Open in New Tab &#8599;</a>
-          </div>
-        </div>
-
-        <div class="scrubber-tip">
-          <span>Signed out inside this frame? Tap <strong>Open in New Tab</strong> once to sign in with Google, or keep working right here.</span>
-        </div>
-
-        <div class="scrubber-embed-card">
-          <iframe
-            id="scrubberEmbedFrame"
-            class="scrubber-iframe"
-            src="${COMMENT_SCRUBBER_URL}"
-            title="Comment Scrubber"
-            allow="clipboard-read; clipboard-write"
-            loading="eager"
-          ></iframe>
+        <div class="scrubber-launcher-card">
+          <img
+            src="icons/icon-192.png?v=5"
+            alt="A Little Birdie icon"
+            class="scrubber-launcher-icon"
+            width="84"
+            height="84"
+          />
+          <h1 class="scrubber-view-title">Comment Scrubber</h1>
+          <p class="scrubber-view-sub">
+            Scrub YouTube comments, paste TikTok or Reddit threads, spot audience pain points, and build polished Birdie Reports.
+          </p>
+          <a
+            id="openCommentScrubberBtn"
+            href="${COMMENT_SCRUBBER_URL}"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn btn-primary scrubber-open-btn"
+          >Open Comment Scrubber &#8599;</a>
+          <p class="scrubber-tip">
+            Opens in its own tab so Google Sign-In works reliably on laptop and phone, and your unsaved comments stay safe when Command Center syncs or you switch tabs.
+          </p>
         </div>
       </section>
     `;
-
-    const reloadBtn = document.getElementById('scrubberReloadBtn');
-    const frame = document.getElementById('scrubberEmbedFrame');
-    if (reloadBtn && frame) {
-      reloadBtn.addEventListener('click', () => {
-        frame.src = COMMENT_SCRUBBER_URL;
-        showToast('Reloading Comment Scrubber…');
-      });
-    }
   }
 
   function buildCollabCalChipHTML(collab) {
