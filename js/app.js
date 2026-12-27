@@ -40,7 +40,9 @@
     refresh: () => renderAll(),
     switchView: (v) => switchView(v),
     toast: (msg, opts) => showToast(msg, opts),
-    openQuickCapture: () => openQuickCaptureModal(),
+    openQuickCapture: (opts) => openQuickCaptureModal(opts),
+    openBirdieChat: () => openBirdieChatModal(),
+    openStage: (key) => openStage(key),
     openPostingPack: (postId, defaultDate, defaultPillar, opts) => openPostingPackModal(postId, defaultDate, defaultPillar, opts),
     openEditVideo: (opts) => window.EditVideo && window.EditVideo.openModal(opts),
     getPostType: (id) => getPostType(id),
@@ -117,10 +119,10 @@
   }
 
   function renderBirds() {
-    const sb = document.getElementById('sidebarBird');
-    const mb = document.getElementById('mobileBird');
-    if (sb) sb.innerHTML = B.getSVG('happy');
-    if (mb) mb.innerHTML = B.getSVG('happy');
+    ['sidebarBird', 'mobileBird'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el && !el.firstChild) el.innerHTML = '<img src="img/whisper.webp?v=2" alt="" />';
+    });
   }
 
   function updateChrome() {
@@ -184,18 +186,6 @@
       appState.settings.postTypes.find((t) => t.id === typeId) ||
       appState.settings.postTypes[0] || { id: 'regular', label: 'Regular', color: '#347798' }
     );
-  }
-
-  function getNextDeadlinePost() {
-    const todayISO = S.toISODate(new Date());
-    const upcoming = appState.posts
-      .filter((p) => p.status !== 'Posted' && p.date && p.date >= todayISO)
-      .sort((a, b) => a.date.localeCompare(b.date));
-    return upcoming[0] || null;
-  }
-
-  function ensureTop3Tasks() {
-    return appState.todayTasks.slice(0, 3);
   }
 
   function escapeRegex(str) {
@@ -548,17 +538,10 @@
     return Math.round((target - today) / (1000 * 60 * 60 * 24));
   }
 
-  function friendlyDueText(iso) {
-    const diff = daysUntil(iso);
-    if (diff === 0) return 'Due today';
-    if (diff === 1) return 'Due tomorrow';
-    if (diff > 1) return `In ${diff} days`;
-    return `${Math.abs(diff)} day${Math.abs(diff) === 1 ? '' : 's'} ago`;
-  }
-
   /* ---------- Main Render Switch ---------- */
   function renderAll() {
     applyTheme();
+    document.body.dataset.screen = ui.view;
     renderBirds();
     updateChrome();
 
@@ -616,6 +599,8 @@
       window.AdhdHelpers.renderFocusView(mount);
     } else if (ui.view === 'rhythm' && window.AdhdHelpers) {
       window.AdhdHelpers.renderRhythmView(mount);
+    } else if (ui.view === 'resources') {
+      window.HomeHub.renderResources(mount);
     } else if (ui.view === 'settings') {
       renderSettingsView(mount);
     }
@@ -889,7 +874,10 @@
           <div class="modal-body">
             <div class="more-menu-grid">
               <button type="button" class="more-menu-btn" data-jump="ideas">
-                <span>Ideas &amp; Hooks</span>
+                <span>Parking Lot</span>
+              </button>
+              <button type="button" class="more-menu-btn" data-jump="resources">
+                <span>Resources</span>
               </button>
               <button type="button" class="more-menu-btn" data-jump="scrubber">
                 <span>Comment Scrubber</span>
@@ -928,292 +916,20 @@
   }
 
   /* ========================================================================
-     1. TODAY SCREEN (Calm: Top 3 tasks, next deadline, ONE big button)
+     1. HOME (the tiles live in js/home.js)
      ======================================================================== */
   function renderTodayView(mount) {
-    const tasks = ensureTop3Tasks();
-    const unfinished = tasks.find((t) => !t.done);
-    const allDone = tasks.length > 0 && !unfinished;
-    const deadlinePost = getNextDeadlinePost();
-    const hour = new Date().getHours();
-    const greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+    window.HomeHub.render(mount);
+  }
 
-    const top3HTML = tasks.length
-      ? tasks
-          .map((task) => {
-            const linked = task.postId ? appState.posts.find((p) => p.id === task.postId) : null;
-            return `
-              <li class="top3-item ${task.done ? 'done' : ''}">
-                <button type="button" class="top3-check" data-action="toggle-task" data-id="${S.escapeHTML(task.id)}" aria-label="Mark task ${task.done ? 'not done' : 'done'}">
-                  ${task.done ? '&#10003;' : ''}
-                </button>
-                <div class="top3-body">
-                  <div class="top3-title" data-action="open-task" data-id="${S.escapeHTML(task.id)}">
-                    ${S.escapeHTML(task.text)}
-                  </div>
-                  <div class="top3-meta">
-                    ${task.isSample ? '<span class="stamp-badge stamp-badge-inline">Sample</span>' : ''}
-                    ${linked ? `<span>${S.escapeHTML(linked.platform)} &bull; ${S.escapeHTML(linked.status)}</span>` : '<span>Tap to focus or edit below</span>'}
-                  </div>
-                </div>
-              </li>
-            `;
-          })
-          .join('')
-      : `<div class="empty-state" style="padding:20px;">
-           <p style="margin:0;">Your top 3 slots are open. Pick one small win below!</p>
-         </div>`;
-
-    let deadlineHTML = '';
-    if (deadlinePost) {
-      const dt = S.parseISODate(deadlinePost.date);
-      const monthShort = dt.toLocaleDateString(undefined, { month: 'short' });
-      const dayNum = dt.getDate();
-      const pt = getPostType(deadlinePost.postTypeId);
-      deadlineHTML = `
-        <div>
-          <div class="deadline-date-stamp" aria-label="Next deadline date">
-            <span class="deadline-month">${S.escapeHTML(monthShort)}</span>
-            <span class="deadline-day">${dayNum}</span>
-          </div>
-          <div class="deadline-title">${S.escapeHTML(deadlinePost.title)}</div>
-          <div class="deadline-meta">
-            ${S.escapeHTML(friendlyDueText(deadlinePost.date))} &bull; ${S.escapeHTML(deadlinePost.platform)}
-          </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px;">
-            <span class="pill-tag pill-type" style="background:${S.escapeHTML(pt.color)}">${S.escapeHTML(pt.label)}</span>
-            <span class="pill-tag status-${S.escapeHTML(deadlinePost.status)}">${S.escapeHTML(deadlinePost.status)}</span>
-          </div>
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="btn btn-primary btn-sm" id="postNowDeadlineBtn" data-post-id="${S.escapeHTML(deadlinePost.id)}">
-            Post Now
-          </button>
-          <button type="button" class="btn btn-blue-soft btn-sm" id="openDeadlineBtn" data-post-id="${S.escapeHTML(deadlinePost.id)}">
-            Open Posting Pack
-          </button>
-        </div>
-      `;
-    } else {
-      deadlineHTML = `
-        <div>
-          <h3 style="margin-bottom:8px;">All clear ahead</h3>
-          <p class="deadline-meta">No upcoming unposted deadlines on your calendar yet.</p>
-        </div>
-        <button type="button" class="btn btn-blue-soft btn-sm" id="todayGoCalendarBtn">
-          Plan on Calendar
-        </button>
-      `;
-    }
-
-    const todayCtx = B.Brain.getContextualTodayMessage(appState);
-    const birdieMood = allDone ? 'proud' : todayCtx.mood;
-    const birdieLine = allDone
-      ? B.Brain.getMessage('today_all_done')
-      : (ui.todayCustomMsg || todayCtx.text);
-
-    mount.innerHTML = `
-      <div class="today-wrap">
-        <div id="sheetBannerSlot"></div>
-        <section class="today-hero" aria-label="Today's focus">
-          <div class="today-hero-grid">
-            <div>
-              <div class="today-greeting-eyebrow">${S.escapeHTML(greet)} &bull; ${S.escapeHTML(appState.settings.brandName)}</div>
-              <h1 class="today-title">${allDone ? 'Nest is spotless.' : 'Just one thing next.'}</h1>
-              <div class="birdie-speech-inline">
-                &ldquo;${S.escapeHTML(birdieLine)}&rdquo;
-                <span class="birdie-speech-meta">${S.escapeHTML(B.Brain.getLabel())}</span>
-              </div>
-            </div>
-            <div class="today-bird-stage" id="todayBirdStage" title="Click Birdie for a pep talk!">
-              ${B.getSVG(birdieMood)}
-            </div>
-          </div>
-
-          <div class="today-cta-row">
-            <button type="button" class="btn btn-hero" id="doThisNextBtn">
-              Do this next &rarr;
-            </button>
-            <button type="button" class="btn btn-primary" id="editVideoTodayBtn">
-              Edit a Video
-            </button>
-            <button type="button" class="btn btn-blue-soft" id="askBirdieTodayBtn">
-              &#10022; Ask Birdie
-            </button>
-            <span class="next-up-hint">
-              ${
-                unfinished
-                  ? `Next: ${S.escapeHTML(unfinished.text)}`
-                  : deadlinePost
-                    ? `Next deadline: ${S.escapeHTML(deadlinePost.title)}`
-                    : 'Pick a tiny win to begin'
-              }
-            </span>
-          </div>
-        </section>
-
-        <section class="today-grid" aria-label="Top priorities and deadline">
-          <div class="card">
-            <div class="section-label-row">
-              <h2 class="section-heading">Top 3 Today</h2>
-              <span class="tiny-pill">${tasks.filter((t) => t.done).length} / ${tasks.length || 3} done</span>
-            </div>
-            <ul class="top3-list">${top3HTML}</ul>
-          </div>
-
-          <div class="card deadline-card">
-            <div>
-              <div class="section-label-row">
-                <h2 class="section-heading">Next Deadline</h2>
-              </div>
-              ${deadlineHTML}
-            </div>
-          </div>
-        </section>
-
-        <!-- Everything else tucked neatly away -->
-        <details class="tucked-away-box" id="tuckedTodayBox">
-          <summary>
-            <span>Tucked away: edit Top 3 or jump somewhere else</span>
-            <span aria-hidden="true">&#9662;</span>
-          </summary>
-          <div class="tucked-away-body" style="flex-direction:column;">
-            <form id="editTop3Form" style="display:flex;flex-direction:column;gap:8px;width:100%;">
-              ${[0, 1, 2]
-                .map((i) => {
-                  const t = appState.todayTasks[i];
-                  return `
-                    <input
-                      type="text"
-                      class="input"
-                      name="task_${i}"
-                      placeholder="Top task #${i + 1}"
-                      value="${t ? S.escapeHTML(t.text) : ''}"
-                    />
-                  `;
-                })
-                .join('')}
-              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
-                <button type="submit" class="btn btn-primary btn-sm">Save Top 3</button>
-                <button type="button" class="btn btn-soft btn-sm" id="tuckedNewPostBtn">+ New Post</button>
-                <button type="button" class="btn btn-soft btn-sm" id="tuckedCalendarBtn">Open Calendar</button>
-                <button type="button" class="btn btn-soft btn-sm" id="tuckedSettingsBtn">Settings</button>
-              </div>
-            </form>
-          </div>
-        </details>
-      </div>
-    `;
-
-    // Bind Today interactions
-    document.getElementById('todayBirdStage').addEventListener('click', () => {
-      ui.todayCustomMsg = B.Brain.getMessage(allDone ? 'today_all_done' : 'today_ready');
-      renderTodayView(mount);
-    });
-
-    document.getElementById('askBirdieTodayBtn').addEventListener('click', () => {
-      openBirdieChatModal();
-    });
-
-    const editVideoTodayBtn = document.getElementById('editVideoTodayBtn');
-    if (editVideoTodayBtn) {
-      editVideoTodayBtn.addEventListener('click', () => {
-        if (window.EditVideo) {
-          window.EditVideo.openModal();
-        }
-      });
-    }
-
-    document.getElementById('doThisNextBtn').addEventListener('click', () => {
-      const next = appState.todayTasks.slice(0, 3).find((t) => !t.done);
-      if (window.AdhdHelpers) {
-        if (next) {
-          window.AdhdHelpers.launchFocusForTask(next.text, next.postId || null);
-          return;
-        }
-        if (deadlinePost) {
-          window.AdhdHelpers.launchFocusForTask(deadlinePost.title, deadlinePost.id);
-          return;
-        }
-      }
-      if (next && next.postId && appState.posts.some((p) => p.id === next.postId)) {
-        openPostingPackModal(next.postId);
-      } else if (deadlinePost) {
-        openPostingPackModal(deadlinePost.id);
-      } else {
-        openPostingPackModal(null);
-      }
-    });
-
-    const openDl = document.getElementById('openDeadlineBtn');
-    if (openDl) {
-      openDl.addEventListener('click', () => openPostingPackModal(openDl.dataset.postId));
-    }
-    const postNowDl = document.getElementById('postNowDeadlineBtn');
-    if (postNowDl) {
-      postNowDl.addEventListener('click', () => openPostingPackModal(postNowDl.dataset.postId, null, null, { mode: 'post-now' }));
-    }
-
-    const goCal = document.getElementById('todayGoCalendarBtn');
-    if (goCal) {
-      goCal.addEventListener('click', () => switchView('calendar'));
-    }
-
-    mount.querySelectorAll('[data-action="toggle-task"]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const task = appState.todayTasks.find((t) => t.id === btn.dataset.id);
-        if (!task) return;
-        task.done = !task.done;
-        S.saveState(appState);
-        if (task.done) showToast(B.Brain.getMessage('task_checked'));
-        renderTodayView(mount);
-      });
-    });
-
-    mount.querySelectorAll('[data-action="open-task"]').forEach((el) => {
-      el.addEventListener('click', () => {
-        const task = appState.todayTasks.find((t) => t.id === el.dataset.id);
-        if (!task) return;
-        if (task.postId && appState.posts.some((p) => p.id === task.postId)) {
-          openPostingPackModal(task.postId);
-        } else {
-          const box = document.getElementById('tuckedTodayBox');
-          if (box) box.open = true;
-        }
-      });
-    });
-
-    document.getElementById('editTop3Form').addEventListener('submit', (e) => {
-      e.preventDefault();
-      const fd = new FormData(e.target);
-      const updated = [];
-      for (let i = 0; i < 3; i++) {
-        const val = String(fd.get(`task_${i}`) || '').trim();
-        if (!val) continue;
-        const prev = appState.todayTasks[i];
-        updated.push({
-          id: prev ? prev.id : S.uid('task'),
-          isSample: prev && prev.text === val ? prev.isSample : false,
-          text: val,
-          postId: prev && prev.text === val ? prev.postId : null,
-          done: prev && prev.text === val ? prev.done : false
-        });
-      }
-      appState.todayTasks = updated;
-      S.saveState(appState);
-      showToast('Top 3 saved.');
-      renderTodayView(mount);
-    });
-
-    document.getElementById('tuckedNewPostBtn').addEventListener('click', () => openPostingPackModal(null));
-    document.getElementById('tuckedCalendarBtn').addEventListener('click', () => switchView('calendar'));
-    document.getElementById('tuckedSettingsBtn').addEventListener('click', () => switchView('settings'));
-
-    if (!isUserTypingOrModalOpen()) {
-      renderSheetBannerSlot();
-    } else if (ui.pendingSheetPlan) {
-      ui.sheetBannerDeferred = true;
-    }
+  // Opens the calendar list showing just one stage from the Home cassettes.
+  function openStage(key) {
+    const stage = window.HomeHub.getFacts(appState).stages.find((x) => x.key === key);
+    const kinds = Array.from(new Set((stage ? stage.list : []).map((p) => p.status)));
+    ui.filters = { query: '', platform: '', postTypeId: '', pillar: '', status: kinds.length === 1 ? kinds[0] : '' };
+    ui.preSearchState = null;
+    ui.calView = 'list';
+    switchView('calendar');
   }
 
   /* ========================================================================
@@ -3138,7 +2854,10 @@
   /* ========================================================================
      4. QUICK CAPTURE ("Idea!" button on every screen)
      ======================================================================== */
-  function openQuickCaptureModal() {
+  function openQuickCaptureModal(opts) {
+    const wantsTalk = Boolean(opts && opts.talk);
+    const canTalk = Boolean(window.HomeHub && window.HomeHub.canTalk());
+    let listening = null;
     const modalRoot = document.getElementById('modalRoot');
     modalRoot.innerHTML = `
       <div class="modal-backdrop" id="ideaBackdrop" role="dialog" aria-modal="true" aria-labelledby="ideaModalTitle">
@@ -3150,7 +2869,7 @@
           <form id="quickIdeaForm">
             <div class="modal-body">
               <p style="margin:0;font-weight:700;color:var(--color-brown-mid);">
-                Type one quick line, save it, and jump right back to what you were doing.
+                ${canTalk ? 'Say it or type it, save it, and jump right back to what you were doing.' : 'Type one quick line, save it, and jump right back to what you were doing.'}
               </p>
               <input
                 type="text"
@@ -3160,6 +2879,7 @@
                 autocomplete="off"
                 required
               />
+              ${canTalk ? '<div class="idea-talk"><button type="button" class="btn btn-blue-soft" id="talkIdeaBtn">Say it</button><span id="talkIdeaNote" aria-live="polite"></span></div>' : ''}
             </div>
             <div class="modal-footer">
               <button type="button" class="btn btn-soft" id="cancelIdeaBtn">Cancel</button>
@@ -3171,11 +2891,29 @@
     `;
 
     const input = document.getElementById('quickIdeaInput');
-    window.setTimeout(() => input.focus(), 40);
+    if (!wantsTalk) window.setTimeout(() => input.focus(), 40);
 
     const close = () => {
+      if (listening) { try { listening.abort(); } catch (_e) { /* already stopped */ } }
       modalRoot.innerHTML = '';
     };
+
+    const talkBtn = document.getElementById('talkIdeaBtn');
+    const startTalking = () => {
+      if (listening) { listening.stop(); return; }
+      listening = window.HomeHub.listenInto(input, (st) => {
+        const note = document.getElementById('talkIdeaNote');
+        if (!note || !talkBtn.isConnected) return;
+        if (st === 'listening') { talkBtn.textContent = 'Stop'; note.textContent = 'Listening...'; return; }
+        listening = null;
+        talkBtn.textContent = 'Say it';
+        if (st === 'blocked') note.textContent = 'Your browser is blocking the microphone. You can still type it.';
+        else if (st === 'error') note.textContent = 'I didn\'t catch that. Try again, or type it.';
+        else if (note.textContent === 'Listening...') note.textContent = input.value ? 'Got it. Fix anything, then save.' : '';
+      });
+    };
+    if (talkBtn) talkBtn.addEventListener('click', startTalking);
+    if (talkBtn && wantsTalk) startTalking();
 
     document.getElementById('quickIdeaForm').addEventListener('submit', (e) => {
       e.preventDefault();
@@ -3187,7 +2925,7 @@
         title: text,
         text,
         hook: text,
-        pillar: appState.settings.pillars[0] || '',
+        pillar: '',
         tags: ['quick-capture'],
         createdAt: new Date().toISOString()
       });
@@ -3195,7 +2933,7 @@
       close();
       updateChrome();
       showToast(B.Brain.getMessage('idea_saved'));
-      if (ui.view === 'ideas' || ui.view === 'ideas-drawer') renderAll();
+      if (ui.view === 'ideas' || ui.view === 'ideas-drawer' || ui.view === 'today') renderAll();
     });
 
     document.getElementById('closeIdeaBtn').addEventListener('click', close);
@@ -3247,9 +2985,9 @@
     `;
 
     const addBtn = document.getElementById('notesAddIdeaBtn');
-    if (addBtn) addBtn.addEventListener('click', openQuickCaptureModal);
+    if (addBtn) addBtn.addEventListener('click', () => openQuickCaptureModal());
     const emptyBtn = document.getElementById('emptyAddIdeaBtn');
-    if (emptyBtn) emptyBtn.addEventListener('click', openQuickCaptureModal);
+    if (emptyBtn) emptyBtn.addEventListener('click', () => openQuickCaptureModal());
 
     mount.querySelectorAll('[data-turn-post]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -3312,6 +3050,10 @@
           <h2>Brand Name &amp; Handle</h2>
           <p class="settings-help">Appears in the sidebar, header, and browser tab.</p>
           <div class="form-grid">
+            <div class="field">
+              <label for="setOwnerName">Your first name (for the hello on Home)</label>
+              <input id="setOwnerName" class="input" type="text" value="${S.escapeHTML(s.ownerName || '')}" />
+            </div>
             <div class="field">
               <label for="setBrandName">Brand Name</label>
               <input id="setBrandName" class="input" type="text" value="${S.escapeHTML(s.brandName)}" />
@@ -3462,6 +3204,7 @@
     document.getElementById('saveBrandBtn').addEventListener('click', () => {
       s.brandName = document.getElementById('setBrandName').value.trim() || 'My Creator Brand';
       s.handle = document.getElementById('setBrandHandle').value.trim();
+      s.ownerName = document.getElementById('setOwnerName').value.trim();
       S.saveState(appState);
       applyTheme();
       showToast('Brand info updated!');
@@ -4779,7 +4522,7 @@
       btn.addEventListener('click', () => switchView(btn.dataset.view));
     });
 
-    document.getElementById('quickCaptureTopBtn').addEventListener('click', openQuickCaptureModal);
+    document.getElementById('quickCaptureTopBtn').addEventListener('click', () => openQuickCaptureModal());
     document.getElementById('bannerClearSampleBtn').addEventListener('click', handleClearSamples);
 
     document.getElementById('importBackupInput').addEventListener('change', (e) => {

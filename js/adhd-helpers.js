@@ -176,7 +176,7 @@
             <h1 class="page-title">Focus Mode</h1>
             <p class="page-subtitle">Just one task, one calm timer, and tiny check-off steps. Everything else waits outside.</p>
           </div>
-          <button type="button" class="btn btn-soft btn-sm" id="focusBackTodayBtn">&larr; Back to Today</button>
+          <button type="button" class="btn btn-soft btn-sm" id="focusBackTodayBtn">&larr; Back to Home</button>
         </div>
 
         <section class="card focus-stage">

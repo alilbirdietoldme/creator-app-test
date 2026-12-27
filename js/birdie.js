@@ -303,7 +303,12 @@
   };
 
   window.Birdie = {
-    getSVG: getBirdieSVG,
+    // Lark's face. Falls back to the drawn bird when the art isn't loaded (file://, tests).
+    getSVG: (mood) => {
+      const puzzled = /sassy|concern|worr|alert|nudge/.test(String(mood || ''));
+      return `<img class="birdie-img" src="img/${puzzled ? 'larkhm' : 'larkyay'}.webp" alt="" onerror="this.outerHTML=window.Birdie.drawBird('happy')" />`;
+    },
+    drawBird: getBirdieSVG,
     Brain: BirdieBrain,
     PREWRITTEN_LINES
   };

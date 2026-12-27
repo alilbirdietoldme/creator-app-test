@@ -1086,7 +1086,7 @@ async function runTests() {
   // TEST 15 (Review Fix #5): Changed JS files and styles.css have bumped cache-busting query versions
   {
     assert.ok(/css\/styles\.css\?v=([3-9]|\d{2,})/.test(indexHtml), 'styles.css must have bumped version >= v=3');
-    assert.ok(indexHtml.includes('js/storage.js?v=3'), 'storage.js must have bumped version ?v=3');
+    assert.ok(/js\/storage\.js\?v=([3-9]|\d{2,})/.test(indexHtml), 'storage.js must have bumped version ?v=3');
     assert.ok(/js\/sheet-import\.js\?v=([3-9]|\d{2,})/.test(indexHtml), 'sheet-import.js must have bumped version >= v=3');
     assert.ok(indexHtml.includes('js/edit-video.js?v=3'), 'edit-video.js must have bumped version ?v=3');
     assert.ok(/js\/app\.js\?v=([3-9]|\d{2,})/.test(indexHtml), 'app.js must have bumped version >= v=3');
