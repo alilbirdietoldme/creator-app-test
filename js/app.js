@@ -230,8 +230,53 @@
       window.AdhdHelpers.renderFocusView(mount);
     } else if (ui.view === 'rhythm' && window.AdhdHelpers) {
       window.AdhdHelpers.renderRhythmView(mount);
+    } else if (ui.view === 'scrubber') {
+      renderScrubberView(mount);
     } else if (ui.view === 'settings') {
       renderSettingsView(mount);
+    }
+  }
+
+  const COMMENT_SCRUBBER_URL = 'https://comment-scrubber.cloud.run';
+
+  function renderScrubberView(mount) {
+    mount.innerHTML = `
+      <section class="scrubber-view" aria-label="Comment Scrubber">
+        <div class="scrubber-view-head">
+          <div>
+            <h1 class="scrubber-view-title">Comment Scrubber</h1>
+            <p class="scrubber-view-sub">Scrub comments, spot pain points, and make Birdie Reports right inside Command Center.</p>
+          </div>
+          <div class="scrubber-view-actions">
+            <button type="button" class="btn btn-soft btn-sm" id="scrubberReloadBtn">Reload</button>
+            <a href="${COMMENT_SCRUBBER_URL}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Open in New Tab &#8599;</a>
+          </div>
+        </div>
+
+        <div class="scrubber-tip">
+          <span>Signed out inside this frame? Tap <strong>Open in New Tab</strong> once to sign in with Google, or keep working right here.</span>
+        </div>
+
+        <div class="scrubber-embed-card">
+          <iframe
+            id="scrubberEmbedFrame"
+            class="scrubber-iframe"
+            src="${COMMENT_SCRUBBER_URL}"
+            title="Comment Scrubber"
+            allow="clipboard-read; clipboard-write"
+            loading="eager"
+          ></iframe>
+        </div>
+      </section>
+    `;
+
+    const reloadBtn = document.getElementById('scrubberReloadBtn');
+    const frame = document.getElementById('scrubberEmbedFrame');
+    if (reloadBtn && frame) {
+      reloadBtn.addEventListener('click', () => {
+        frame.src = COMMENT_SCRUBBER_URL;
+        showToast('Reloading Comment Scrubber…');
+      });
     }
   }
 
@@ -263,6 +308,9 @@
             <div class="more-menu-grid">
               <button type="button" class="more-menu-btn" data-jump="ideas">
                 <span>Ideas &amp; Hooks</span>
+              </button>
+              <button type="button" class="more-menu-btn" data-jump="scrubber">
+                <span>Comment Scrubber</span>
               </button>
               <button type="button" class="more-menu-btn" data-jump="rhythm">
                 <span>Weekly Rhythm</span>
