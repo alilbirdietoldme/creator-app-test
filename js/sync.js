@@ -124,7 +124,8 @@ create policy "Own sync row delete" on public.creator_sync
     }
   }
 
-  async function ensureFreshSession() {
+  async function ensureFreshSession(opts) {
+    const silent = Boolean(opts && opts.silent);
     const cfg = loadConfig();
     if (!isSignedIn(cfg)) return null;
 
@@ -134,7 +135,7 @@ create policy "Own sync row delete" on public.creator_sync
       return cfg;
     }
 
-    if (!cfg.session.refresh_token) return cfg;
+    if (!cfg.session.refresh_token) return silent ? null : cfg;
 
     try {
       const res = await fetch(`${cfg.url}/auth/v1/token?grant_type=refresh_token`, {
@@ -155,6 +156,7 @@ create policy "Own sync row delete" on public.creator_sync
       saveConfig(cfg);
       return cfg;
     } catch (err) {
+      if (silent) return null;
       updateStatus('error', 'Sign in needed', err.message);
       throw err;
     }
@@ -318,7 +320,12 @@ create policy "Own sync row delete" on public.creator_sync
       updateStatus('offline', 'Offline — saved locally');
       return { ok: false, offline: true };
     }
-    const cfg = await ensureFreshSession();
+    let cfg;
+    try {
+      cfg = await ensureFreshSession();
+    } catch (err) {
+      return { ok: false, authError: true, error: err && err.message ? err.message : 'Session expired.' };
+    }
     if (!cfg) return { ok: false, skipped: true };
 
     const pullRes = await pullState();
@@ -770,27 +777,38 @@ create policy "Own creator media delete" on storage.objects
     return data;
   }
 
-  async function invokeSheetImport() {
+  async function invokeSheetImport(opts) {
+    const silent = Boolean(opts && opts.silent);
     if (!navigator.onLine) {
+      if (silent) return null;
       throw new Error('You appear to be offline. Reconnect to import from your Google Sheet.');
     }
-    const cfg = await ensureFreshSession();
+    const cfg = await ensureFreshSession({ silent });
     if (!cfg) {
+      if (silent) return null;
       throw new Error('Sign in to Cloud Sync in Settings first so your Sheet import stays private to your account.');
     }
 
     const url = `${cfg.url}/functions/v1/sheet-import`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: baseHeaders(cfg, cfg.session.access_token),
-      body: JSON.stringify({})
-    });
+    let res;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: baseHeaders(cfg, cfg.session.access_token),
+        body: JSON.stringify({})
+      });
+    } catch (err) {
+      if (silent) return null;
+      throw err;
+    }
 
     const data = await parseJsonSafe(res);
     if (res.status === 404) {
+      if (silent) return null;
       throw new Error('The sheet-import function is not deployed in Supabase yet. Open Settings -> Private Google Sheet Import to finish setup.');
     }
     if (!res.ok || (data && data.error)) {
+      if (silent) return null;
       throw new Error((data && (data.error || data.message)) || `Sheet import error (${res.status}).`);
     }
     return data;

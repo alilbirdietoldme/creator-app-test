@@ -239,8 +239,8 @@ async function runChromeE2E(chromeBin) {
           pillar: 'Real Life & Reinvention',
           status: 'Draft',
           hook: 'Will the cat sleep here?',
-          notes: 'Plain listing https://www.walmart.com/ip/20130501864 and extra link https://example.com/guide',
-          postingPackRaw: '## Pinterest title\\nCozy Cat Bed\\n## First comment\\nAffiliate link https://walmrt.us/4gatkRx',
+          notes: 'Plain listing https://www.walmart.com/ip/100000001 and extra link https://example.com/guide',
+          postingPackRaw: '## Pinterest title\\nCozy Cat Bed\\n## First comment\\nAffiliate link https://walmrt.us/demoAff1',
           productBrand: 'LongBay'
         },
         {
@@ -318,7 +318,7 @@ async function runChromeE2E(chromeBin) {
       }));
 
       // Click Copy button on affiliate link and verify modal did NOT open!
-      const copyBtn = laterCard.querySelector('[data-copy-link="https://walmrt.us/4gatkRx"]');
+      const copyBtn = laterCard.querySelector('[data-copy-link="https://walmrt.us/demoAff1"]');
       copyBtn.click();
       const modalOpenedOnCopy = Boolean(document.querySelector('#packBackdrop'));
 
@@ -333,10 +333,10 @@ async function runChromeE2E(chromeBin) {
     assert.deepEqual(catResult.groups, ['upcoming', 'undated', 'past']);
     assert.equal(catResult.stageHidden, true, 'Calendar grid should hide while search results are active');
     assert.equal(catResult.modalOpenedOnCopy, false, 'Clicking Copy link must NOT open Posting Pack modal');
-    assert.deepEqual(catResult.copied, ['https://walmrt.us/4gatkRx']);
+    assert.deepEqual(catResult.copied, ['https://walmrt.us/demoAff1']);
 
-    const affRow = catResult.linkRows.find((r) => r.href === 'https://walmrt.us/4gatkRx');
-    const plainRow = catResult.linkRows.find((r) => r.href === 'https://www.walmart.com/ip/20130501864');
+    const affRow = catResult.linkRows.find((r) => r.href === 'https://walmrt.us/demoAff1');
+    const plainRow = catResult.linkRows.find((r) => r.href === 'https://www.walmart.com/ip/100000001');
     const otherRow = catResult.linkRows.find((r) => r.href === 'https://example.com/guide');
     assert.equal(affRow?.badge, 'affiliate', 'walmrt.us links must be labeled "affiliate"');
     assert.equal(plainRow?.badge, 'not affiliate', 'Plain walmart.com links must be labeled "not affiliate"');

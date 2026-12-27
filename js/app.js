@@ -28,7 +28,9 @@
     preSearchState: null,
     dragPostId: null,
     activePostId: null,
-    todayBirdieMsg: B.Brain.getMessage('today_ready')
+    todayBirdieMsg: B.Brain.getMessage('today_ready'),
+    pendingSheetPlan: null,
+    sheetBannerDeferred: false
   };
 
   // Expose a light hook for Phase 2/3 modules
@@ -50,6 +52,15 @@
       extractPostLinks: (post, opts) => extractPostLinks(post, opts),
       classifyLink: (url) => classifyLink(url),
       buildPostNowChecklist: (post) => buildPostNowChecklist(post)
+    },
+    sheetChecker: {
+      COOLDOWN_MS: 15 * 60 * 1000,
+      checkSheetQuietly: (opts) => checkSheetQuietly(opts),
+      renderSheetBannerSlot: () => renderSheetBannerSlot(),
+      buildSheetNoticeSignature: (plan) => buildSheetNoticeSignature(plan),
+      isUserTypingOrModalOpen: () => isUserTypingOrModalOpen(),
+      getLastCheckAt: () => lastSheetCheckAt,
+      setLastCheckAt: (ts) => { lastSheetCheckAt = Number(ts) || 0; }
     }
   };
 
@@ -1003,6 +1014,7 @@
 
     mount.innerHTML = `
       <div class="today-wrap">
+        <div id="sheetBannerSlot"></div>
         <section class="today-hero" aria-label="Today's focus">
           <div class="today-hero-grid">
             <div>
@@ -1196,6 +1208,12 @@
     document.getElementById('tuckedNewPostBtn').addEventListener('click', () => openPostingPackModal(null));
     document.getElementById('tuckedCalendarBtn').addEventListener('click', () => switchView('calendar'));
     document.getElementById('tuckedSettingsBtn').addEventListener('click', () => switchView('settings'));
+
+    if (!isUserTypingOrModalOpen()) {
+      renderSheetBannerSlot();
+    } else if (ui.pendingSheetPlan) {
+      ui.sheetBannerDeferred = true;
+    }
   }
 
   /* ========================================================================
@@ -1240,6 +1258,8 @@
           <button type="button" class="btn btn-primary" id="newPostBtn">+ New Post</button>
         </div>
       </div>
+
+      <div id="sheetBannerSlot"></div>
 
       <section class="calendar-toolbar" aria-label="Calendar controls and filters">
         <div class="cal-top-row">
@@ -1642,6 +1662,11 @@
     }
 
     refreshCalendarResults();
+    if (!isUserTypingOrModalOpen()) {
+      renderSheetBannerSlot();
+    } else if (ui.pendingSheetPlan) {
+      ui.sheetBannerDeferred = true;
+    }
   }
 
   function shiftCalendar(dir) {
@@ -4227,6 +4252,297 @@
     }
   }
 
+  const SHEET_BANNER_DISMISSED_KEY = 'creator_sheet_banner_dismissed_v1';
+  const SHEET_CHECK_COOLDOWN_MS = 15 * 60 * 1000;
+  let lastSheetCheckAt = 0;
+  let sheetCheckInFlight = false;
+  let sheetAddNewInFlight = false;
+  let sheetDeferredObserverBound = false;
+
+  function isUserTypingOrModalOpen() {
+    const modalRoot = document.getElementById('modalRoot');
+    const editModalRoot = document.getElementById('editVideoModalRoot');
+    const teleRoot = document.getElementById('teleprompterRoot');
+    if (modalRoot && modalRoot.children.length > 0) return true;
+    if (editModalRoot && editModalRoot.children.length > 0) return true;
+    if (teleRoot && teleRoot.children.length > 0) return true;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) {
+      const tag = (active.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active.isContentEditable) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function stableSheetPostFingerprint(post) {
+    if (!post) return {};
+    return {
+      title: post.title || '',
+      date: post.date || '',
+      platform: post.platform || '',
+      status: post.status || '',
+      pillar: post.pillar || '',
+      productBrand: post.productBrand || '',
+      hook: post.hook || '',
+      script: post.script || '',
+      caption: post.caption || '',
+      notes: post.notes || '',
+      postingPackRaw: post.postingPackRaw || '',
+      postedLink: post.postedLink || ''
+    };
+  }
+
+  function buildSheetNoticeSignature(plan) {
+    if (!plan || !plan.ok) return '';
+    const newPart = (plan.newItems || [])
+      .map((item) => ({ id: item.id, post: stableSheetPostFingerprint(item.post) }))
+      .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    const changedPart = (plan.changedItems || [])
+      .map((item) => ({
+        id: item.id,
+        changedFields: (item.changedFields || []).slice().sort(),
+        post: stableSheetPostFingerprint(item.post)
+      }))
+      .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    return JSON.stringify({ n: newPart, c: changedPart });
+  }
+
+  function getDismissedSheetSig() {
+    try {
+      return localStorage.getItem(SHEET_BANNER_DISMISSED_KEY) || '';
+    } catch (_e) {
+      return '';
+    }
+  }
+
+  function setDismissedSheetSig(sig) {
+    try {
+      if (sig) {
+        localStorage.setItem(SHEET_BANNER_DISMISSED_KEY, sig);
+      } else {
+        localStorage.removeItem(SHEET_BANNER_DISMISSED_KEY);
+      }
+    } catch (_e) {
+      // ignore storage failure
+    }
+  }
+
+  function getLiveSheetPlan() {
+    if (!ui.pendingSheetPlan || !ui.pendingSheetPlan.payload || !window.SheetImport) return null;
+    const live = window.SheetImport.planImport(appState, ui.pendingSheetPlan.payload);
+    if (!live || !live.ok) return null;
+    return live;
+  }
+
+  function renderSheetBannerSlot() {
+    const slot = document.getElementById('sheetBannerSlot');
+    if (!slot) return;
+    if (!window.CloudSync || !window.CloudSync.isSignedIn()) {
+      slot.innerHTML = '';
+      return;
+    }
+
+    const livePlan = getLiveSheetPlan();
+    if (!livePlan) {
+      slot.innerHTML = '';
+      return;
+    }
+
+    const newCount = livePlan.newItems.length;
+    const changedCount = livePlan.changedItems.length;
+    if (newCount === 0 && changedCount === 0) {
+      slot.innerHTML = '';
+      return;
+    }
+
+    const sig = buildSheetNoticeSignature(livePlan);
+    if (sig && sig === getDismissedSheetSig()) {
+      slot.innerHTML = '';
+      return;
+    }
+
+    const newBtnLabel = newCount === 1 ? 'Add it' : 'Add them';
+    const newRowHTML = newCount > 0
+      ? `
+        <div class="sheet-update-row sheet-update-row-new">
+          <div class="sheet-update-text">
+            <strong>${newCount} new ${newCount === 1 ? 'post' : 'posts'}</strong> from your calendar. Add ${newCount === 1 ? 'it' : 'them'}?
+          </div>
+          <div class="sheet-update-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="sheetBannerAddNewBtn" data-action="sheet-add-new">${newBtnLabel}</button>
+            <button type="button" class="btn btn-soft btn-sm" id="sheetBannerDismissBtn" data-action="sheet-dismiss">Not now</button>
+          </div>
+        </div>
+      `
+      : '';
+
+    const changedRowHTML = changedCount > 0
+      ? `
+        <div class="sheet-update-row sheet-update-row-changed">
+          <div class="sheet-update-text">
+            <strong>${changedCount} ${changedCount === 1 ? 'post' : 'posts'}</strong> changed in the Sheet.
+          </div>
+          <div class="sheet-update-actions">
+            <button type="button" class="btn btn-blue-soft btn-sm" id="sheetBannerReviewBtn" data-action="sheet-review-changed">Review</button>
+            ${newCount === 0 ? `<button type="button" class="btn btn-soft btn-sm" id="sheetBannerDismissBtn" data-action="sheet-dismiss">Not now</button>` : ''}
+          </div>
+        </div>
+      `
+      : '';
+
+    slot.innerHTML = `
+      <aside class="sheet-update-banner" id="sheetUpdateBanner" role="status" aria-live="polite">
+        ${newRowHTML}
+        ${changedRowHTML}
+      </aside>
+    `;
+
+    const addBtn = document.getElementById('sheetBannerAddNewBtn');
+    if (addBtn) {
+      addBtn.addEventListener('click', () => {
+        if (sheetAddNewInFlight) return;
+        sheetAddNewInFlight = true;
+        addBtn.disabled = true;
+        addBtn.textContent = 'Adding...';
+        try {
+          const latestPlan = getLiveSheetPlan();
+          if (!latestPlan || !latestPlan.newItems.length) {
+            renderSheetBannerSlot();
+            return;
+          }
+          const res = window.SheetImport.applyImportPlan(appState, latestPlan, { newOnly: true });
+          if (!res.ok) {
+            showToast(res.error || 'Could not add new posts right now.', { warn: true, duration: 6500 });
+            addBtn.disabled = false;
+            addBtn.textContent = newBtnLabel;
+            return;
+          }
+          if (res.added > 0) {
+            showToast(`Added ${res.added} new ${res.added === 1 ? 'post' : 'posts'} from your calendar!`);
+          }
+          renderAll();
+          if (window.CloudSync && window.CloudSync.isSignedIn()) {
+            window.CloudSync.syncNow(appState, applyRemoteState, { reason: 'sheet-import-new' });
+          }
+        } finally {
+          sheetAddNewInFlight = false;
+        }
+      });
+    }
+
+    const reviewBtn = document.getElementById('sheetBannerReviewBtn');
+    if (reviewBtn) {
+      reviewBtn.addEventListener('click', () => {
+        const latestPlan = getLiveSheetPlan();
+        if (!latestPlan) {
+          renderSheetBannerSlot();
+          return;
+        }
+        openSheetImportPreviewModal(latestPlan);
+      });
+    }
+
+    const dismissBtn = document.getElementById('sheetBannerDismissBtn');
+    if (dismissBtn) {
+      dismissBtn.addEventListener('click', () => {
+        const latestPlan = getLiveSheetPlan();
+        if (latestPlan) {
+          setDismissedSheetSig(buildSheetNoticeSignature(latestPlan));
+        }
+        const curSlot = document.getElementById('sheetBannerSlot');
+        if (curSlot) curSlot.innerHTML = '';
+      });
+    }
+  }
+
+  function flushDeferredSheetBanner() {
+    if (!ui.sheetBannerDeferred) return;
+    if (isUserTypingOrModalOpen()) return;
+    ui.sheetBannerDeferred = false;
+    if (ui.view === 'today' || ui.view === 'calendar') {
+      renderSheetBannerSlot();
+    }
+  }
+
+  function bindDeferredSheetBannerListeners() {
+    if (sheetDeferredObserverBound) return;
+    sheetDeferredObserverBound = true;
+
+    const scheduleFlush = () => {
+      if (!ui.sheetBannerDeferred) return;
+      window.setTimeout(flushDeferredSheetBanner, 0);
+    };
+    document.addEventListener('focusout', scheduleFlush);
+    document.addEventListener('blur', scheduleFlush, true);
+
+    if (typeof window.MutationObserver === 'function') {
+      const onModalChange = () => {
+        if (!ui.sheetBannerDeferred) return;
+        flushDeferredSheetBanner();
+      };
+      ['modalRoot', 'editVideoModalRoot', 'teleprompterRoot'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) {
+          const obs = new window.MutationObserver(onModalChange);
+          obs.observe(el, { childList: true });
+        }
+      });
+    }
+  }
+
+  async function checkSheetQuietly(opts) {
+    const options = opts || {};
+    if (!window.CloudSync || !window.CloudSync.isSignedIn() || !window.SheetImport) {
+      return { skipped: true, reason: 'not-signed-in' };
+    }
+    if (sheetCheckInFlight) {
+      return { skipped: true, reason: 'in-flight' };
+    }
+    const now = Date.now();
+    if (!options.force && lastSheetCheckAt && (now - lastSheetCheckAt) < SHEET_CHECK_COOLDOWN_MS) {
+      return { skipped: true, reason: 'cooldown' };
+    }
+
+    sheetCheckInFlight = true;
+    lastSheetCheckAt = now;
+    try {
+      const payload = await window.CloudSync.invokeSheetImport({ silent: true });
+      if (!payload) {
+        return { ok: false, silent: true, reason: 'unavailable' };
+      }
+      const plan = window.SheetImport.planImport(appState, payload);
+      if (!plan || !plan.ok) {
+        return { ok: false, silent: true, reason: 'invalid-layout' };
+      }
+      ui.pendingSheetPlan = plan;
+      if (isUserTypingOrModalOpen()) {
+        ui.sheetBannerDeferred = true;
+        return {
+          ok: true,
+          deferred: true,
+          newCount: plan.newItems.length,
+          changedCount: plan.changedItems.length
+        };
+      }
+      ui.sheetBannerDeferred = false;
+      if (ui.view === 'today' || ui.view === 'calendar') {
+        renderSheetBannerSlot();
+      }
+      return {
+        ok: true,
+        deferred: false,
+        newCount: plan.newItems.length,
+        changedCount: plan.changedItems.length
+      };
+    } catch (_err) {
+      return { ok: false, silent: true, reason: 'error' };
+    } finally {
+      sheetCheckInFlight = false;
+    }
+  }
+
   async function handlePreviewSheetImport(triggerBtn) {
     if (!window.CloudSync || !window.SheetImport) return;
     if (!window.CloudSync.isSignedIn()) {
@@ -4247,6 +4563,8 @@
         showToast(plan.error || 'Import stopped because the Sheet layout looked unexpected.', { warn: true, duration: 7500 });
         return;
       }
+      ui.pendingSheetPlan = plan;
+      lastSheetCheckAt = Date.now();
       openSheetImportPreviewModal(plan);
     } catch (err) {
       showToast(err.message || 'Could not read your Google Sheet.', { warn: true, duration: 6500 });
@@ -4518,6 +4836,8 @@
       };
       reader.readAsText(file);
     });
+
+    bindDeferredSheetBannerListeners();
   }
 
   function openImportConfirmModal(filename, importedState) {
@@ -4588,6 +4908,9 @@
         showToast('Cloud connection loaded! Sign in inside Settings to sync.');
       }
       if (ui.view === 'settings') renderAll();
+      if (window.CloudSync.isSignedIn()) {
+        checkSheetQuietly({ force: true });
+      }
     });
 
     document.addEventListener('visibilitychange', async () => {
@@ -4599,6 +4922,7 @@
         renderAll();
         return true;
       }, { reason: 'focus' });
+      checkSheetQuietly({ force: false });
     });
   }
 })(window, document);

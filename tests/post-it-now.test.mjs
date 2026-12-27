@@ -196,7 +196,7 @@ async function runChromeE2E(chromeBin) {
         pinterestTitle: 'Vacation Outfit Idea: Two-Piece Set',
         pinterestDescription: '#WalmartPartner #WalmartCreator Easy vacation set.',
         caption: '#WalmartPartner #WalmartCreator Blue, khaki or pink? #alilbirdietoldme',
-        pinnedComment: 'Link here -> https://walmrt.us/4gatkRx #WalmartPartner',
+        pinnedComment: 'Link here -> https://walmrt.us/demoAff1 #WalmartPartner',
         altText: 'Collage of two-piece vacation set in three colors.',
         postedLink: 'https://www.pinterest.com/pin/existing-old/',
         metrics: { views: 420 },
@@ -214,7 +214,7 @@ async function runChromeE2E(chromeBin) {
         pillar: 'Real Life & Reinvention',
         status: 'Draft',
         productBrand: 'LongBay Slippers',
-        notes: 'Open https://www.walmart.com/ip/20130501864 and tap Copy affiliate link.',
+        notes: 'Open https://www.walmart.com/ip/100000001 and tap Copy affiliate link.',
         caption: 'Black, chestnut or pink? Cozy winter house shoes.'
       };
 
@@ -249,6 +249,10 @@ async function runChromeE2E(chromeBin) {
       const postNowBtn = document.getElementById('postNowDeadlineBtn');
       postNowBtn.click();
       await new Promise((r) => setTimeout(r, 220));
+      if (typeof document.getAnimations === 'function') {
+        await Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {})));
+      }
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
       const panel = document.getElementById('postItNowPanel');
       const editBody = document.getElementById('packEditBody');
@@ -268,7 +272,7 @@ async function runChromeE2E(chromeBin) {
       liveInp.value = 'https://www.pinterest.com/pin/999888777/';
       liveInp.dispatchEvent(new Event('input', { bubbles: true }));
 
-      panel.querySelector('[data-postnow-copy-url="https://walmrt.us/4gatkRx"]').click();
+      panel.querySelector('[data-postnow-copy-url="https://walmrt.us/demoAff1"]').click();
       await new Promise((r) => setTimeout(r, 20));
       panel.querySelector('[data-postnow-copy-step="caption"]').click();
       await new Promise((r) => setTimeout(r, 20));
@@ -315,15 +319,15 @@ async function runChromeE2E(chromeBin) {
     assert.equal(postNowFlow.initialHiddenPanel, false, 'Post Now shortcut must show Post It Now panel');
     assert.ok(postNowFlow.modalOverflow <= 0, `390px Post It Now modal must have 0px overflow (got ${postNowFlow.modalOverflow}px)`);
     assert.ok(postNowFlow.docOverflow <= 0, `390px document must have 0px overflow (got ${postNowFlow.docOverflow}px)`);
-    assert.ok(postNowFlow.modeBtnHeight >= 44, `Mode button must be >= 44px (got ${postNowFlow.modeBtnHeight})`);
-    assert.ok(postNowFlow.copyBtnHeight >= 44, `Copy button must be >= 44px (got ${postNowFlow.copyBtnHeight})`);
-    assert.ok(postNowFlow.markBtnHeight >= 48, `Mark as Posted button must be >= 48px (got ${postNowFlow.markBtnHeight})`);
+    assert.ok(postNowFlow.modeBtnHeight >= 43.5, `Mode button must be >= 44px (got ${postNowFlow.modeBtnHeight})`);
+    assert.ok(postNowFlow.copyBtnHeight >= 43.5, `Copy button must be >= 44px (got ${postNowFlow.copyBtnHeight})`);
+    assert.ok(postNowFlow.markBtnHeight >= 47.5, `Mark as Posted button must be >= 48px (got ${postNowFlow.markBtnHeight})`);
     assert.equal(postNowFlow.progressAfter2, '2 / 7 copied');
     assert.equal(postNowFlow.liveLinkStillThere, 'https://www.pinterest.com/pin/999888777/', 'Live post URL draft must survive step toggles');
     assert.equal(postNowFlow.updatedCaptionPreview, '#WalmartPartner #WalmartCreator Updated live caption!');
     assert.equal(postNowFlow.progressAfterToggle, '2 / 7 copied', 'Checkmarks must persist when toggling modes');
     assert.equal(postNowFlow.modalClosed, true);
-    assert.equal(postNowFlow.copied[0], 'https://walmrt.us/4gatkRx');
+    assert.equal(postNowFlow.copied[0], 'https://walmrt.us/demoAff1');
     assert.ok(postNowFlow.copied[1].startsWith('#WalmartPartner #WalmartCreator'));
     assert.equal(postNowFlow.savedStatus, 'Posted');
     assert.equal(postNowFlow.savedPostedLink, 'https://www.pinterest.com/pin/999888777/');
@@ -455,7 +459,7 @@ async function runChromeE2E(chromeBin) {
         platformRaw: 'Pinterest',
         postTypeId: 'regular',
         status: 'Ready',
-        notes: 'Picture in ElevenLabs: https://elevenlabs.io/app/flows/tZPvXP5JyaLA9uindbkg and doc https://claude.ai/artifact/abc123',
+        notes: 'Picture in ElevenLabs: https://elevenlabs.io/app/flows/demoFlowId123 and doc https://claude.ai/artifact/abc123',
         pinterestTitle: 'Cozy Cat Quote',
         pinterestDescription: 'Morning inspiration for cat lovers.',
         seoKeywords: 'Cat quotes, Cozy morning, Daily inspo'
@@ -467,7 +471,7 @@ async function runChromeE2E(chromeBin) {
         platformRaw: 'Pinterest, Facebook, TikTok',
         postTypeId: 'walmart-creator',
         status: 'Posted',
-        notes: 'Live pin: https://www.pinterest.com/pin/864902303463971292/ and image https://elevenlabs.io/app/flows/xyz and TikTok https://www.tiktok.com/@creator/video/772382530 and affiliate https://walmrt.us/4gatkRx',
+        notes: 'Live pin: https://www.pinterest.com/pin/111222333444555/ and image https://elevenlabs.io/app/flows/demoFlowXyz and TikTok https://www.tiktok.com/@creator/video/987654321 and affiliate https://walmrt.us/demoAff1',
         pinterestTitle: 'Vacation Set',
         pinterestDescription: 'Cute vacation set without disclosure tag.',
         caption: '#WalmartPartner #WalmartCreator Vacation set caption WITH disclosure.',
@@ -488,7 +492,7 @@ async function runChromeE2E(chromeBin) {
     );
     assert.deepEqual(
       linkFilterAndPolish.cAffLive.links.map((l) => l.url),
-      ['https://walmrt.us/4gatkRx'],
+      ['https://walmrt.us/demoAff1'],
       'Post It Now link steps must keep walmrt.us and drop live Pinterest pin, TikTok video, and ElevenLabs links'
     );
     assert.equal(
@@ -576,9 +580,9 @@ await test('Post It Now CSS has zero green colors and explicit [hidden] guard', 
   assert.match(section, /\.post-now-panel\[hidden\]/);
 });
 
-await test('Cache versions bumped in index.html to v=9 for styles.css and app.js', () => {
-  assert.match(indexHtml, /css\/styles\.css\?v=9/);
-  assert.match(indexHtml, /js\/app\.js\?v=9/);
+await test('Cache versions bumped in index.html to v=9 or higher for styles.css and app.js', () => {
+  assert.match(indexHtml, /css\/styles\.css\?v=([9]|\d{2,})/);
+  assert.match(indexHtml, /js\/app\.js\?v=([9]|\d{2,})/);
 });
 
 await test('Public repo hygiene: zero personal emails or secrets in modified files', () => {

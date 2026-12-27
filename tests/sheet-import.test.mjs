@@ -544,7 +544,90 @@ function runTests() {
     console.log('PASS 12: Caption notes diff, Caption (Facebook, TikTok) / Pinterest alt text parsing, and cloud-merge timestamp win verified');
   }
 
-  console.log('\nALL 12 SHEET IMPORT TESTS PASSED!');
+  // TEST 13: applyImportPlan({ newOnly: true }) adds ONLY new rows, leaves changed/missing/deleted untouched, and is idempotent
+  {
+    const { S, SI } = createHarness();
+    const state = S.loadState();
+    state.posts = [
+      {
+        id: 'p10',
+        sheetId: 'p10',
+        title: 'Original Local Title',
+        date: '2026-12-28',
+        platform: 'Pinterest',
+        platformRaw: 'Pinterest',
+        status: 'Draft',
+        notes: 'Keep local notes untouched',
+        postTypeId: 'regular',
+        isSample: false
+      },
+      {
+        id: 'p11',
+        sheetId: 'p11',
+        title: 'Removed From Sheet Locally',
+        date: '2026-12-29',
+        platform: 'TikTok',
+        platformRaw: 'TikTok',
+        status: 'Ready',
+        postTypeId: 'regular',
+        isSample: false
+      }
+    ];
+    state.meta.deletedItems = {
+      posts: { p12: '2026-12-26T10:00:00.000Z' }
+    };
+    S.saveState(state, { skipSync: true });
+
+    const payload = {
+      headers: SAMPLE_HEADERS,
+      rows: [
+        // p10 changed in Sheet
+        { rowNumber: 2, cells: ['p10', '2026-12-28', 'Edited In Sheet Title', 'Pinterest', 'Pin', '', '', 'Changed sheet notes', 'Ready', '', '', '', '', '', 'Regular', '', '', '', ''] },
+        // p12 deleted in app -> must stay deleted and NOT count as new
+        { rowNumber: 3, cells: ['p12', '2026-12-30', 'Deleted In App Post', 'Pinterest', 'Pin', '', '', '', 'Draft', '', '', '', '', '', 'Regular', '', '', '', ''] },
+        // p48, p49 new rows
+        { rowNumber: 4, cells: ['p48', '2026-12-31', 'Brand New Pin 48', 'Pinterest', 'Pin', '', '', '', 'Ready', '', '', '', '', '', 'Regular', '', '', '', ''] },
+        { rowNumber: 5, cells: ['p49', '2027-01-01', 'Brand New Pin 49', 'Pinterest', 'Pin', '', '', '', 'Ready', '', '', '', '', '', 'Regular', '', '', '', ''] }
+      ]
+    };
+
+    const plan = SI.planImport(state, payload);
+    assert.equal(plan.ok, true);
+    assert.equal(plan.newItems.length, 2);
+    assert.equal(plan.changedItems.length, 1);
+    assert.equal(plan.deletedInAppItems.length, 1);
+    assert.equal(plan.missingFromSheet.length, 1);
+
+    const res1 = SI.applyImportPlan(state, plan, { newOnly: true, skipSync: true });
+    assert.equal(res1.ok, true);
+    assert.equal(res1.added, 2);
+    assert.equal(res1.updated, 0);
+    assert.equal(res1.restored, 0);
+    assert.equal(res1.flaggedMissing, 0);
+
+    // Existing posts untouched
+    const p10 = state.posts.find((p) => p.id === 'p10');
+    assert.equal(p10.title, 'Original Local Title', 'newOnly must NOT overwrite existing changed post');
+    assert.equal(p10.notes, 'Keep local notes untouched');
+    const p11 = state.posts.find((p) => p.id === 'p11');
+    assert.ok(!p11.missingFromSheet, 'newOnly must NOT flag existing posts missingFromSheet');
+    assert.ok(!state.posts.some((p) => p.id === 'p12'), 'newOnly must NOT restore deleted post');
+    assert.ok(state.meta.deletedItems.posts.p12, 'Deleted tombstone must remain intact');
+
+    // New posts appended
+    assert.ok(state.posts.some((p) => p.id === 'p48'));
+    assert.ok(state.posts.some((p) => p.id === 'p49'));
+    assert.equal(state.posts.length, 4);
+
+    // Second immediate call with SAME plan must be a clean no-op (zero duplicates!)
+    const res2 = SI.applyImportPlan(state, plan, { newOnly: true, skipSync: true });
+    assert.equal(res2.ok, true);
+    assert.equal(res2.added, 0);
+    assert.equal(state.posts.length, 4, 'Second newOnly apply with same plan must NOT duplicate posts');
+    console.log('PASS 13: applyImportPlan({ newOnly: true }) appends only new rows, leaves changed/missing/deleted untouched, and prevents duplicates');
+  }
+
+  console.log('\nALL 13 SHEET IMPORT TESTS PASSED!');
 }
 
 runTests();
