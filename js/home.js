@@ -18,6 +18,8 @@
     { name: 'TikTok Studio', url: 'https://www.tiktok.com/tiktokstudio', group: 'Post', pinned: true },
     { name: 'Pinterest', url: 'https://www.pinterest.com/', group: 'Post', pinned: true },
     { name: 'Facebook', url: 'https://www.facebook.com/', group: 'Post', pinned: false },
+    { name: 'Gmail', url: 'https://mail.google.com/', group: 'My stuff', pinned: true },
+    { name: 'Google Drive', url: 'https://drive.google.com/', group: 'My stuff', pinned: true },
     { name: 'Canva', url: 'https://www.canva.com/', group: 'Make', pinned: true },
     { name: 'CapCut', url: 'https://www.capcut.com/', group: 'Make', pinned: true }
   ];

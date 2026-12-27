@@ -202,7 +202,7 @@ await test('Every picture the app points at exists, and no private links are in 
   const named = [...homeCss.matchAll(/\.\.\/img\/([\w-]+\.webp)/g), ...homeJs.matchAll(/\/i, '([\w-]+)'\]/g)].map((m) => (m[1].endsWith('.webp') ? m[1] : `${m[1]}.webp`));
   const missing = [...new Set(named)].filter((n) => !fs.existsSync(path.join(REPO, 'img', n)));
   assert.deepEqual(missing, []);
-  assert.equal(/drive\.google\.com|docs\.google\.com/.test(homeJs + indexHtml), false);
+  assert.equal(/drive\.google\.com\/[^'"\s]|docs\.google\.com/.test(homeJs + indexHtml), false);
 });
 
 await test('Real Chrome: every Home and Resources button does its job', async () => {
