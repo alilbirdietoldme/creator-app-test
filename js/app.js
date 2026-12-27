@@ -39,7 +39,7 @@
     switchView: (v) => switchView(v),
     toast: (msg, opts) => showToast(msg, opts),
     openQuickCapture: () => openQuickCaptureModal(),
-    openPostingPack: (postId, defaultDate, defaultPillar) => openPostingPackModal(postId, defaultDate, defaultPillar),
+    openPostingPack: (postId, defaultDate, defaultPillar, opts) => openPostingPackModal(postId, defaultDate, defaultPillar, opts),
     openEditVideo: (opts) => window.EditVideo && window.EditVideo.openModal(opts),
     getPostType: (id) => getPostType(id),
     save: () => S.saveState(appState),
@@ -47,8 +47,9 @@
       textMatchesWordStarts: (hay, q) => textMatchesWordStarts(hay, q),
       postMatchesQuery: (post, q) => postMatchesQuery(post, q),
       sortPostsForSearch: (posts, todayISO) => sortPostsForSearch(posts, todayISO),
-      extractPostLinks: (post) => extractPostLinks(post),
-      classifyLink: (url) => classifyLink(url)
+      extractPostLinks: (post, opts) => extractPostLinks(post, opts),
+      classifyLink: (url) => classifyLink(url),
+      buildPostNowChecklist: (post) => buildPostNowChecklist(post)
     }
   };
 
@@ -321,11 +322,12 @@
     };
   }
 
-  function extractPostLinks(post) {
+  function extractPostLinks(post, opts) {
     if (!post) return [];
+    const options = opts || {};
     const sources = [
       post.productLink,
-      post.postedLink,
+      options.excludePostedLink ? '' : post.postedLink,
       post.notes,
       post.postingPackRaw,
       post.pinnedComment,
@@ -355,6 +357,159 @@
     // Show affiliate links first, then plain Walmart links, then other links.
     out.sort((a, b) => a.priority - b.priority);
     return out;
+  }
+
+  function isNonPostingReferenceLink(rawUrl, post) {
+    const clean = String(rawUrl || '').trim();
+    if (!clean) return true;
+    const explicitProductLink = String((post && post.productLink) || '').trim();
+    if (explicitProductLink && clean === explicitProductLink) return false;
+
+    const posted = String((post && post.postedLink) || '').trim().replace(/\/+$/, '');
+    if (posted && clean.replace(/\/+$/, '') === posted) return true;
+
+    let host = '';
+    let pathname = '';
+    try {
+      const u = new URL(clean);
+      host = u.hostname.toLowerCase().replace(/^www\./, '');
+      pathname = (u.pathname || '').toLowerCase();
+    } catch (_err) {
+      return false;
+    }
+
+    // Keep Walmart affiliate & plain Walmart listing links (plain links trigger the guardrail)
+    if (host === 'walmrt.us' || host.endsWith('.walmrt.us')) return false;
+    if (host === 'walmart.com' || host.endsWith('.walmart.com')) return false;
+
+    // Exclude picture/AI/editing/storage tool links (still readable in Notes)
+    const toolHosts = [
+      'elevenlabs.io',
+      'claude.ai',
+      'chatgpt.com',
+      'chat.openai.com',
+      'gemini.google.com',
+      'canva.com',
+      'capcut.com',
+      'midjourney.com',
+      'ideogram.ai',
+      'leonardo.ai',
+      'drive.google.com',
+      'docs.google.com',
+      'sheets.google.com',
+      'photos.google.com',
+      'icloud.com',
+      'dropbox.com'
+    ];
+    if (toolHosts.some((th) => host === th || host.endsWith(`.${th}`))) return true;
+
+    // Exclude already-live social post URLs (keep shop.tiktok.com!)
+    if (host === 'pin.it' || host.endsWith('.pin.it')) return true;
+    if ((host === 'pinterest.com' || host.endsWith('.pinterest.com')) && pathname.startsWith('/pin')) return true;
+    if ((host === 'tiktok.com' || host.endsWith('.tiktok.com')) && host !== 'shop.tiktok.com') return true;
+    if (host === 'facebook.com' || host.endsWith('.facebook.com') || host === 'fb.watch' || host === 'fb.com') return true;
+    if (host === 'instagram.com' || host.endsWith('.instagram.com')) return true;
+    if (
+      host === 'youtu.be'
+      || ((host === 'youtube.com' || host.endsWith('.youtube.com')) && (pathname.startsWith('/watch') || pathname.startsWith('/shorts')))
+    ) {
+      return true;
+    }
+
+    return false;
+  }
+
+  function buildPostNowChecklist(post) {
+    const p = post || {};
+    const notes = String(p.notes || '').trim();
+    const links = extractPostLinks(p, { excludePostedLink: true }).filter(
+      (lk) => !isNonPostingReferenceLink(lk.url, p)
+    );
+    const hasAffiliateLink = links.some((l) => l.badgeType === 'affiliate');
+    const hasPlainWalmartLink = links.some((l) => l.badgeType === 'not-affiliate');
+    const needsAffiliateWarning = hasPlainWalmartLink && !hasAffiliateLink;
+
+    const pt = getPostType(p.postTypeId);
+    const isWalmartPost =
+      String(p.postTypeId || '').toLowerCase().includes('walmart')
+      || String(p.postTypeLabel || (pt && pt.label) || '').toLowerCase().includes('walmart');
+
+    // Check each non-empty public post copy field individually so #WalmartPartner
+    // in one field never masks a missing disclosure in another (e.g. Pinterest description).
+    const disclosureMissingFields = [];
+    if (isWalmartPost) {
+      const publicCopyChecks = [
+        { label: 'Pinterest Description', text: p.pinterestDescription },
+        { label: 'Caption', text: p.caption },
+        { label: 'Facebook Post', text: p.facebookPost },
+        { label: 'YouTube Description', text: p.youtubeDescription }
+      ];
+      let checkedAny = false;
+      publicCopyChecks.forEach((entry) => {
+        const val = String(entry.text || '').trim();
+        if (!val) return;
+        checkedAny = true;
+        if (!val.toLowerCase().includes('#walmartpartner')) {
+          disclosureMissingFields.push(entry.label);
+        }
+      });
+      if (!checkedAny) {
+        const rawPack = String(p.postingPackRaw || '').trim();
+        const tags = String(p.hashtags || '').trim();
+        const fallbackText = `${rawPack} ${tags}`.toLowerCase();
+        if (!fallbackText.includes('#walmartpartner')) {
+          disclosureMissingFields.push('Caption / Posting Pack');
+        }
+      }
+    }
+    const needsDisclosureReminder = isWalmartPost && disclosureMissingFields.length > 0;
+
+    const isPinterestPost =
+      Boolean(String(p.pinterestTitle || '').trim() || String(p.pinterestDescription || '').trim())
+      || String(p.platform || '').toLowerCase().includes('pinterest')
+      || String(p.platformRaw || '').toLowerCase().includes('pinterest')
+      || (Array.isArray(p.platforms) && p.platforms.some((pl) => String(pl || '').toLowerCase().includes('pinterest')));
+
+    const copySteps = [];
+    const pushStep = (id, label, rawVal, hint) => {
+      const val = String(rawVal || '').trim();
+      if (!val) return;
+      copySteps.push({ id, label, value: val, hint: hint || '' });
+    };
+
+    pushStep('pinterestTitle', 'Pinterest Title', p.pinterestTitle);
+    pushStep('pinterestDescription', 'Pinterest Description', p.pinterestDescription);
+    pushStep('caption', 'Caption', p.caption);
+
+    const hashtags = String(p.hashtags || '').trim();
+    const captionLower = String(p.caption || '').toLowerCase();
+    if (hashtags && !captionLower.includes(hashtags.toLowerCase())) {
+      pushStep('hashtags', 'Hashtags', hashtags);
+    }
+
+    pushStep('pinnedComment', 'First / Pinned Comment', p.pinnedComment);
+    pushStep('altText', 'Alt Text', p.altText);
+    pushStep('onScreenText', 'On-Screen Text', p.onScreenText);
+    pushStep('facebookPost', 'Facebook Post', p.facebookPost);
+    pushStep('youtubeTitle', 'YouTube Title', p.youtubeTitle);
+    pushStep('youtubeDescription', 'YouTube Description', p.youtubeDescription);
+    pushStep('seoKeywords', isPinterestPost ? 'Pinterest Tag Topics' : 'Tags / SEO Keywords', p.seoKeywords);
+
+    const hook = String(p.hook || '').trim();
+    if (hook && hook.toLowerCase() !== String(p.title || '').trim().toLowerCase()) {
+      pushStep('hook', 'Opening Hook', hook);
+    }
+
+    return {
+      notes,
+      links,
+      needsAffiliateWarning,
+      needsDisclosureReminder,
+      disclosureMissingFields,
+      copySteps,
+      alreadyPosted: String(p.status || '').trim() === 'Posted',
+      postedLink: String(p.postedLink || '').trim()
+    };
   }
 
   function getFilteredPosts() {
@@ -400,6 +555,10 @@
     const scrubberHost = document.getElementById('scrubberHost');
     const brollHost = document.getElementById('brollHost');
     if (!mount) return;
+
+    if (ui.view !== 'calendar') {
+      mount.__refreshCalendarResults = null;
+    }
 
     if (ui.view === 'scrubber') {
       mount.hidden = true;
@@ -815,9 +974,14 @@
             <span class="pill-tag status-${S.escapeHTML(deadlinePost.status)}">${S.escapeHTML(deadlinePost.status)}</span>
           </div>
         </div>
-        <button type="button" class="btn btn-blue-soft btn-sm" id="openDeadlineBtn" data-post-id="${S.escapeHTML(deadlinePost.id)}">
-          Open Posting Pack
-        </button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary btn-sm" id="postNowDeadlineBtn" data-post-id="${S.escapeHTML(deadlinePost.id)}">
+            Post Now
+          </button>
+          <button type="button" class="btn btn-blue-soft btn-sm" id="openDeadlineBtn" data-post-id="${S.escapeHTML(deadlinePost.id)}">
+            Open Posting Pack
+          </button>
+        </div>
       `;
     } else {
       deadlineHTML = `
@@ -973,6 +1137,10 @@
     if (openDl) {
       openDl.addEventListener('click', () => openPostingPackModal(openDl.dataset.postId));
     }
+    const postNowDl = document.getElementById('postNowDeadlineBtn');
+    if (postNowDl) {
+      postNowDl.addEventListener('click', () => openPostingPackModal(postNowDl.dataset.postId, null, null, { mode: 'post-now' }));
+    }
 
     const goCal = document.getElementById('todayGoCalendarBtn');
     if (goCal) {
@@ -1034,6 +1202,18 @@
      2. CONTENT CALENDAR (Month, Week, List + Drag & Drop + Filters)
      ======================================================================== */
   function renderCalendarView(mount) {
+    // Keep #calendarSearchInput focused & mounted if a background Cloud Sync refresh lands while typing
+    const existingSearchInp = document.getElementById('calendarSearchInput');
+    if (
+      existingSearchInp &&
+      mount.contains(existingSearchInp) &&
+      document.activeElement === existingSearchInp &&
+      typeof mount.__refreshCalendarResults === 'function'
+    ) {
+      mount.__refreshCalendarResults();
+      return;
+    }
+
     const anchor = S.parseISODate(ui.calAnchorDate);
     let periodLabel = S.formatMonthYear(anchor);
     if (ui.calView === 'week') {
@@ -1220,6 +1400,7 @@
               : ''
           }
           <div class="cal-search-card-foot">
+            <button type="button" class="btn btn-primary cal-search-open-btn" data-post-now="${S.escapeHTML(p.id)}">Post Now</button>
             <button type="button" class="btn btn-soft cal-search-open-btn" data-jump-post="${S.escapeHTML(p.id)}">Open Posting Pack</button>
           </div>
         </article>
@@ -1235,6 +1416,7 @@
         if (viewChanged) ui.calView = prev.calView;
         if (anchorChanged) ui.calAnchorDate = prev.calAnchorDate;
         if (viewChanged || anchorChanged) {
+          mount.__refreshCalendarResults = null;
           renderCalendarView(mount);
         } else {
           refreshCalendarResults();
@@ -1248,6 +1430,7 @@
     };
 
     const refreshCalendarResults = () => {
+      const currentAnchor = S.parseISODate(ui.calAnchorDate);
       const nextPosts = getFilteredPosts();
       const nextActiveCount = Object.values(ui.filters).filter((v) => String(v || '').trim()).length;
       const countEl = document.getElementById('calPostCount');
@@ -1317,6 +1500,13 @@
             });
           }
 
+          banner.querySelectorAll('[data-post-now]').forEach((btn) => {
+            btn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              openPostingPackModal(btn.dataset.postNow, null, null, { mode: 'post-now' });
+            });
+          });
+
           banner.querySelectorAll('[data-jump-post]').forEach((el) => {
             el.addEventListener('click', () => openPostingPackModal(el.dataset.jumpPost));
             el.addEventListener('keydown', (e) => {
@@ -1354,10 +1544,12 @@
       if (banner) banner.innerHTML = '';
       if (!stage) return;
       stage.hidden = false;
-      if (ui.calView === 'month') renderMonthGrid(stage, anchor, nextPosts);
-      else if (ui.calView === 'week') renderWeekGrid(stage, anchor, nextPosts);
+      if (ui.calView === 'month') renderMonthGrid(stage, currentAnchor, nextPosts);
+      else if (ui.calView === 'week') renderWeekGrid(stage, currentAnchor, nextPosts);
       else renderListView(stage, nextPosts);
     };
+
+    mount.__refreshCalendarResults = refreshCalendarResults;
 
     // Bind toolbar controls
     document.getElementById('newPostBtn').addEventListener('click', () => openPostingPackModal(null));
@@ -1686,6 +1878,7 @@
                 </div>
                 <div class="list-post-controls">
                   <input type="date" class="inline-date-input" data-reschedule-id="${S.escapeHTML(p.id)}" value="${S.escapeHTML(p.date || '')}" aria-label="Change date for ${S.escapeHTML(p.title)}" />
+                  <button type="button" class="btn btn-primary btn-sm" data-post-now="${S.escapeHTML(p.id)}">Post Now</button>
                   <button type="button" class="btn btn-blue-soft btn-sm" data-open-post="${S.escapeHTML(p.id)}">Posting Pack</button>
                 </div>
               </article>
@@ -1695,6 +1888,12 @@
       </div>
     `;
 
+    stage.querySelectorAll('[data-post-now]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openPostingPackModal(el.dataset.postNow, null, null, { mode: 'post-now' });
+      });
+    });
     stage.querySelectorAll('[data-open-post]').forEach((el) => {
       el.addEventListener('click', () => openPostingPackModal(el.dataset.openPost));
     });
@@ -1725,9 +1924,10 @@
     { key: 'notes', label: 'Notes', rows: 2, placeholder: 'Lighting reminders, props, affiliate disclosure...' }
   ];
 
-  function openPostingPackModal(postId, defaultDate, defaultPillar) {
+  function openPostingPackModal(postId, defaultDate, defaultPillar, opts) {
     const existing = postId ? appState.posts.find((p) => p.id === postId) : null;
     const isNew = !existing;
+    const initialMode = opts && opts.mode === 'post-now' ? 'post-now' : 'edit';
     const draft = existing
       ? Object.assign({}, existing, {
           attachments: Array.isArray(existing.attachments) ? existing.attachments.slice() : []
@@ -1766,6 +1966,26 @@
           </div>
 
           <div class="modal-body">
+            <div class="pack-mode-bar" role="tablist" aria-label="Posting Pack view mode">
+              <button
+                type="button"
+                class="pack-mode-btn ${initialMode === 'edit' ? 'active' : ''}"
+                id="packModeEditBtn"
+                role="tab"
+                aria-selected="${initialMode === 'edit' ? 'true' : 'false'}"
+              >Edit Full Pack</button>
+              <button
+                type="button"
+                class="pack-mode-btn ${initialMode === 'post-now' ? 'active' : ''}"
+                id="packModePostNowBtn"
+                role="tab"
+                aria-selected="${initialMode === 'post-now' ? 'true' : 'false'}"
+              >Post It Now</button>
+            </div>
+
+            <section class="post-now-panel" id="postItNowPanel" aria-label="Post It Now phone checklist" ${initialMode === 'post-now' ? '' : 'hidden'}></section>
+
+            <div class="pack-edit-body" id="packEditBody" ${initialMode === 'post-now' ? 'hidden' : ''}>
             <div class="pack-meta-grid">
               <div class="field pack-meta-span2">
                 <label for="packTitle">Post Title</label>
@@ -1894,10 +2114,11 @@
 
             <!-- Attachments (Links + Direct Supabase Storage Audio/Video/Image Uploads) -->
             <section class="attachments-card" id="attachmentsMount" aria-label="Post attachments"></section>
+            </div>
           </div>
 
           <div class="modal-footer">
-            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <div id="packFooterLeftActions" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;" ${initialMode === 'post-now' ? 'hidden' : ''}>
               ${
                 !isNew
                   ? `<button type="button" class="btn btn-danger-soft btn-sm" id="deletePostBtn">Delete Post</button>
@@ -1943,6 +2164,315 @@
       });
       return data;
     };
+
+    const checkedPostNowSteps = new Set();
+    let postNowLiveLinkDraft = String(draft.postedLink || '').trim();
+    let postNowLiveLinkDirty = false;
+    let activePackMode = initialMode;
+
+    const applyLiveLinkFieldForSave = (updated) => {
+      const liveLinkEl = document.getElementById('postNowLiveLink');
+      if (liveLinkEl && postNowLiveLinkDirty) {
+        postNowLiveLinkDraft = liveLinkEl.value;
+      }
+      if (postNowLiveLinkDirty) {
+        const cleaned = postNowLiveLinkDraft.trim();
+        updated.postedLink = cleaned;
+        draft.postedLink = cleaned;
+      } else if (!isNew) {
+        // Never overwrite a postedLink synced in the background while the modal was open
+        delete updated.postedLink;
+      } else {
+        updated.postedLink = '';
+      }
+    };
+
+    const renderPostItNowPanel = () => {
+      const panel = document.getElementById('postItNowPanel');
+      if (!panel) return;
+      const existingLiveInput = document.getElementById('postNowLiveLink');
+      if (existingLiveInput && postNowLiveLinkDirty) {
+        postNowLiveLinkDraft = existingLiveInput.value;
+      } else if (!postNowLiveLinkDirty && !isNew) {
+        const latestLive = appState.posts.find((p) => p.id === draft.id);
+        if (latestLive && typeof latestLive.postedLink === 'string') {
+          postNowLiveLinkDraft = latestLive.postedLink.trim();
+        }
+      }
+      const live = readForm();
+      const checklist = buildPostNowChecklist(live);
+      const totalCopySteps = checklist.links.length + checklist.copySteps.length;
+      const doneCount = Array.from(checkedPostNowSteps).filter((id) => {
+        if (id.startsWith('link_')) {
+          const idx = Number(id.slice(5));
+          return idx >= 0 && idx < checklist.links.length;
+        }
+        return checklist.copySteps.some((st) => st.id === id);
+      }).length;
+      const platformLabel = String(live.platformRaw || live.platform || '').trim();
+      const productLabel = String(live.productBrand || live.productName || '').trim();
+
+      let stepNum = 0;
+      const linksHTML = checklist.links
+        .map((lk, idx) => {
+          stepNum += 1;
+          const stepKey = `link_${idx}`;
+          const isDone = checkedPostNowSteps.has(stepKey);
+          return `
+            <div class="post-now-step ${isDone ? 'is-done' : ''}" data-postnow-step="${stepKey}">
+              <div class="post-now-step-head">
+                <button
+                  type="button"
+                  class="post-now-check ${isDone ? 'checked' : ''}"
+                  data-toggle-step="${stepKey}"
+                  aria-label="Mark link step ${stepNum} ${isDone ? 'not done' : 'done'}"
+                >${isDone ? '&#10003;' : stepNum}</button>
+                <div class="post-now-step-meta">
+                  <div class="post-now-step-label">
+                    <span>Link${checklist.links.length > 1 ? ` ${idx + 1}` : ''}</span>
+                    ${
+                      lk.badge
+                        ? `<span class="link-badge link-badge-${S.escapeHTML(lk.badgeType)}">${S.escapeHTML(lk.badge)}</span>`
+                        : ''
+                    }
+                  </div>
+                  <a
+                    class="cal-link-url post-now-link-url"
+                    href="${S.escapeHTML(lk.url)}"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="${S.escapeHTML(lk.url)}"
+                  >${S.escapeHTML(lk.display)}</a>
+                </div>
+                <button
+                  type="button"
+                  class="btn btn-primary post-now-copy-btn"
+                  data-postnow-copy-url="${S.escapeHTML(lk.url)}"
+                  data-postnow-copy-key="${stepKey}"
+                  data-postnow-link-badge="${S.escapeHTML(lk.badgeType)}"
+                >${isDone ? 'Copied ✓' : 'Copy Link'}</button>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      const textStepsHTML = checklist.copySteps
+        .map((st) => {
+          stepNum += 1;
+          const isDone = checkedPostNowSteps.has(st.id);
+          return `
+            <div class="post-now-step ${isDone ? 'is-done' : ''}" data-postnow-step="${S.escapeHTML(st.id)}">
+              <div class="post-now-step-head">
+                <button
+                  type="button"
+                  class="post-now-check ${isDone ? 'checked' : ''}"
+                  data-toggle-step="${S.escapeHTML(st.id)}"
+                  aria-label="Mark ${S.escapeHTML(st.label)} ${isDone ? 'not done' : 'done'}"
+                >${isDone ? '&#10003;' : stepNum}</button>
+                <div class="post-now-step-meta">
+                  <div class="post-now-step-label">${S.escapeHTML(st.label)}</div>
+                </div>
+                <button
+                  type="button"
+                  class="btn btn-blue-soft post-now-copy-btn"
+                  data-postnow-copy-step="${S.escapeHTML(st.id)}"
+                >${isDone ? 'Copied ✓' : 'Copy'}</button>
+              </div>
+              <pre class="post-now-preview">${S.escapeHTML(st.value)}</pre>
+            </div>
+          `;
+        })
+        .join('');
+
+      const missingDiscList = (checklist.disclosureMissingFields || []).join(', ');
+
+      panel.innerHTML = `
+        <div class="post-now-summary">
+          <div class="post-now-title">${S.escapeHTML(live.title || 'Untitled Post')}</div>
+          <div class="post-now-pills">
+            ${live.date ? `<span class="pill-tag pill-pillar">${S.escapeHTML(S.formatReadableDate(live.date))}</span>` : ''}
+            ${platformLabel ? `<span class="pill-tag pill-platform">${S.escapeHTML(platformLabel)}</span>` : ''}
+            <span class="pill-tag status-${S.escapeHTML(live.status)}">${S.escapeHTML(live.status)}</span>
+            ${productLabel ? `<span class="pill-tag pill-product">${S.escapeHTML(productLabel)}</span>` : ''}
+            ${totalCopySteps > 0 ? `<span class="counter-pill" id="postNowProgress">${doneCount} / ${totalCopySteps} copied</span>` : ''}
+          </div>
+        </div>
+
+        ${
+          checklist.notes
+            ? `
+              <div class="post-now-callout post-now-notes">
+                <div class="post-now-callout-title">Before Posting Notes</div>
+                <div class="post-now-callout-body">${S.escapeHTML(checklist.notes)}</div>
+              </div>
+            `
+            : ''
+        }
+
+        ${
+          checklist.needsAffiliateWarning
+            ? `
+              <div class="post-now-callout post-now-warn" id="postNowAffiliateWarn">
+                <div class="post-now-callout-title">No affiliate link saved yet</div>
+                <div class="post-now-callout-body">This post only has a plain walmart.com link (not affiliate). Open Walmart Creator and copy your <strong>walmrt.us</strong> link before posting.</div>
+              </div>
+            `
+            : ''
+        }
+
+        ${
+          checklist.needsDisclosureReminder
+            ? `
+              <div class="post-now-callout post-now-warn" id="postNowDisclosureWarn">
+                <div class="post-now-callout-title">Check Walmart disclosure</div>
+                <div class="post-now-callout-body">Missing <strong>#WalmartPartner</strong> in: <strong>${S.escapeHTML(missingDiscList)}</strong>. Make sure <strong>#WalmartPartner #WalmartCreator</strong> is included before you hit Post.</div>
+              </div>
+            `
+            : ''
+        }
+
+        ${
+          totalCopySteps > 0
+            ? `<div class="post-now-steps">${linksHTML}${textStepsHTML}</div>`
+            : `
+              <div class="post-now-empty">
+                <p>No links or caption text filled in yet.</p>
+                <button type="button" class="btn btn-soft" id="postNowSwitchEditBtn">Switch to Edit Full Pack</button>
+              </div>
+            `
+        }
+
+        <div class="post-now-finish">
+          <div class="post-now-step-label">Finish: Mark as Posted</div>
+          <input
+            type="url"
+            class="input post-now-live-input"
+            id="postNowLiveLink"
+            placeholder="Paste live post link (optional)"
+            value="${S.escapeHTML(postNowLiveLinkDraft)}"
+            aria-label="Live post link"
+          />
+          <button type="button" class="btn btn-primary post-now-mark-btn" id="postNowMarkPostedBtn">
+            ${checklist.alreadyPosted ? 'Already Posted — Save Live Link' : 'Mark as Posted'}
+          </button>
+        </div>
+      `;
+
+      const liveLinkField = document.getElementById('postNowLiveLink');
+      if (liveLinkField) {
+        liveLinkField.addEventListener('input', () => {
+          postNowLiveLinkDraft = liveLinkField.value;
+          postNowLiveLinkDirty = true;
+        });
+      }
+
+      const switchEditBtn = document.getElementById('postNowSwitchEditBtn');
+      if (switchEditBtn) {
+        switchEditBtn.addEventListener('click', () => setPackMode('edit'));
+      }
+
+      panel.querySelectorAll('[data-toggle-step]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const key = btn.dataset.toggleStep;
+          if (checkedPostNowSteps.has(key)) checkedPostNowSteps.delete(key);
+          else checkedPostNowSteps.add(key);
+          renderPostItNowPanel();
+        });
+      });
+
+      panel.querySelectorAll('[data-postnow-copy-url]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const url = btn.dataset.postnowCopyUrl || '';
+          const key = btn.dataset.postnowCopyKey || '';
+          const badgeType = btn.dataset.postnowLinkBadge || '';
+          const copiedOk = await S.copyText(url);
+          if (!copiedOk) {
+            showToast("Couldn't copy. Press and hold the link to copy it.", { warn: true, duration: 4000 });
+            return;
+          }
+          if (key) checkedPostNowSteps.add(key);
+          if (badgeType === 'affiliate') {
+            showToast('Copied affiliate link!');
+          } else if (badgeType === 'not-affiliate') {
+            showToast('Copied plain Walmart link (not affiliate).', { warn: true, duration: 3600 });
+          } else {
+            showToast('Link copied!');
+          }
+          renderPostItNowPanel();
+        });
+      });
+
+      panel.querySelectorAll('[data-postnow-copy-step]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const stepId = btn.dataset.postnowCopyStep;
+          const step = checklist.copySteps.find((st) => st.id === stepId);
+          if (!step) return;
+          const copiedOk = await S.copyText(step.value);
+          if (!copiedOk) {
+            showToast("Couldn't copy. Press and hold the text.", { warn: true, duration: 4000 });
+            return;
+          }
+          checkedPostNowSteps.add(stepId);
+          showToast(`Copied ${step.label}!`);
+          renderPostItNowPanel();
+        });
+      });
+
+      const markBtn = document.getElementById('postNowMarkPostedBtn');
+      if (markBtn) {
+        markBtn.addEventListener('click', () => {
+          const updated = readForm();
+          updated.status = 'Posted';
+          applyLiveLinkFieldForSave(updated);
+
+          if (isNew) {
+            delete updated.editBrief;
+            appState.posts.push(updated);
+          } else {
+            const idx = appState.posts.findIndex((p) => p.id === draft.id);
+            if (idx !== -1) {
+              appState.posts[idx] = S.mergePostSave(appState.posts[idx], updated);
+            }
+          }
+          S.saveState(appState);
+          closeModal();
+          showToast(checklist.alreadyPosted ? 'Live link updated!' : 'Marked as Posted! Nice work!');
+          renderAll();
+        });
+      }
+    };
+
+    const setPackMode = (nextMode) => {
+      activePackMode = nextMode === 'post-now' ? 'post-now' : 'edit';
+      const panel = document.getElementById('postItNowPanel');
+      const editBody = document.getElementById('packEditBody');
+      const editBtn = document.getElementById('packModeEditBtn');
+      const postNowBtn = document.getElementById('packModePostNowBtn');
+      const footerLeft = document.getElementById('packFooterLeftActions');
+      if (panel) panel.hidden = activePackMode !== 'post-now';
+      if (editBody) editBody.hidden = activePackMode === 'post-now';
+      if (footerLeft) footerLeft.hidden = activePackMode === 'post-now';
+      if (editBtn) {
+        editBtn.classList.toggle('active', activePackMode === 'edit');
+        editBtn.setAttribute('aria-selected', activePackMode === 'edit' ? 'true' : 'false');
+      }
+      if (postNowBtn) {
+        postNowBtn.classList.toggle('active', activePackMode === 'post-now');
+        postNowBtn.setAttribute('aria-selected', activePackMode === 'post-now' ? 'true' : 'false');
+      }
+      if (activePackMode === 'post-now') {
+        renderPostItNowPanel();
+      }
+    };
+
+    const modeEditBtn = document.getElementById('packModeEditBtn');
+    const modePostNowBtn = document.getElementById('packModePostNowBtn');
+    if (modeEditBtn) modeEditBtn.addEventListener('click', () => setPackMode('edit'));
+    if (modePostNowBtn) modePostNowBtn.addEventListener('click', () => setPackMode('post-now'));
+    if (initialMode === 'post-now') {
+      renderPostItNowPanel();
+    }
 
     const updateWarnings = () => {
       const tagVal = document.getElementById('field_hashtags').value;
@@ -2394,6 +2924,7 @@
     // Save
     document.getElementById('savePackBtn').addEventListener('click', () => {
       const updated = readForm();
+      applyLiveLinkFieldForSave(updated);
       if (isNew) {
         delete updated.editBrief;
         appState.posts.push(updated);
