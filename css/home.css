@@ -204,3 +204,31 @@ body[data-screen='today'] .topbar-date { background: var(--paper); border-radius
 @media (min-width: 761px) {
   body[data-screen='today'] .topbar { display: grid; justify-content: start; justify-items: center; align-content: start; gap: 12px; }
 }
+
+/* Pop-up boxes: no outlines either */
+.modal-panel { border: 0; box-shadow: 0 14px 40px rgba(40, 22, 12, .5); }
+.modal-header, .modal-footer { border: 0; }
+.modal-close, .modal-header .btn-icon { border: 0; min-width: 44px; min-height: 44px; font-size: 1.3rem; box-shadow: 0 2px 4px rgba(50, 28, 16, .22); }
+
+/* ---------- Short windows (small laptops, side panels): fit more at once ---------- */
+@media (max-height: 680px) {
+  body[data-screen='today'] .topbar { height: 178px; background-position: center 78%; }
+  .hub-start { padding: 14px; }
+  .hub-start-paper { padding: 14px 22px 16px; }
+  .hub-hello h1 { font-size: 2.3rem; }
+  .hub-lark img { width: 104px; height: auto; }
+  .hub-bloom.b1 { width: 84px; }
+  .hub-bloom.b2 { left: 60px; }
+}
+@media (max-height: 680px) and (min-width: 761px) {
+  .main-content { padding-top: 18px; }
+  .sidebar { width: 212px; padding: 8px 10px 6px; }
+  .brand-lockup { flex-direction: row; text-align: left; gap: 10px; padding: 0 0 6px; margin: 0; }
+  .brand-bird img { width: 68px; height: 68px; }
+  .brand-name { font-size: 1.75rem; line-height: 1; }
+  .brand-handle, .nav-section-label, .local-save-note { display: none; }
+  .nav-list { gap: 1px; }
+  .sidebar .nav-item { min-height: 30px; padding: 4px 10px; font-size: 1.02rem; }
+  .nav-divider { margin: 4px 8px; }
+  .sidebar-footer { padding-top: 4px; }
+}
