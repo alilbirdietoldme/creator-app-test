@@ -242,3 +242,6 @@ body[data-screen='today'] .topbar-date { background: var(--paper); border-radius
   body[data-screen='today'] .btn-focus-top { display: inline-flex; background: var(--deep); }
 }
 @media (min-width: 761px) and (max-height: 680px) { body[data-screen='today'] .topbar { height: 186px; } }
+
+/* The blue floral fabric is close to the wood, so those boxes get a deeper shadow all the way around */
+.hub-tile:has(.hub-fab-blue) { box-shadow: 0 0 5px rgba(38, 20, 10, .6), 0 0 18px 4px rgba(38, 20, 10, .62), 0 10px 22px rgba(38, 20, 10, .5); }
