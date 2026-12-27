@@ -314,6 +314,11 @@ await test('Real Chrome: every Home and Resources button does its job', async ()
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1366, height: 768, deviceScaleFactor: 1, mobile: false });
     await home();
     assert.ok((await overflow()) <= 0, 'Home must not scroll sideways on a laptop');
+    assert.match(await text('#quickRow'), /Ask Lark/);
+    assert.match(await text('#quickRow'), pin ? /Ask Lark$/ : /Canva designs/, 'Shortcuts row follows what is pinned');
+    await click('#quickLarkBtn');
+    assert.match(await text('#birdieChatTitle'), /Chat with Lark/);
+    await click('#closeBirdieChatBtn');
     await click('#focusTopBtn');
     assert.equal(await evalJs('CreatorApp.ui.view'), 'focus', 'Focus shortcut opens Focus Mode');
   });

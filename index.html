@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>A Little Birdie — Command Center</title>
-  <meta name="description" content="A warm, ADHD-friendly local content creator command center with content calendar, posting pack, teleprompter, and Birdie helper." />
+  <meta name="description" content="A warm, ADHD-friendly local content creator command center with content calendar, posting pack, teleprompter, and Lark, your helper bird." />
   <meta name="theme-color" content="#FAF1E1" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="Birdie Command" />
@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@700&family=Gloock&family=Josefin+Sans:wght@400;600;700&family=Sacramento&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/styles.css?v=11" />
-  <link rel="stylesheet" href="css/home.css?v=1" />
+  <link rel="stylesheet" href="css/home.css?v=2" />
 </head>
 <body>
   <div class="app-shell">
@@ -154,6 +154,9 @@
         </div>
       </header>
 
+      <!-- Shortcuts: Ask Lark plus every pinned link, on every screen -->
+      <nav class="quick-row" id="quickRow" aria-label="Shortcuts"></nav>
+
       <!-- Sample data ribbon -->
       <div class="sample-banner" id="sampleBanner" hidden>
         <div class="sample-banner-text">
@@ -216,13 +219,13 @@
   <!-- Classic ordered scripts (works via double-click file:// on Windows too!) -->
   <script src="js/birdie.js?v=3"></script>
   <script src="js/storage.js?v=4"></script>
-  <script src="js/sync.js?v=3"></script>
+  <script src="js/sync.js?v=4"></script>
   <script src="js/sheet-import.js?v=5"></script>
   <script src="js/sample-data.js?v=2"></script>
   <script src="js/business.js?v=3"></script>
   <script src="js/adhd-helpers.js?v=3"></script>
   <script src="js/edit-video.js?v=3"></script>
-  <script src="js/home.js?v=1"></script>
+  <script src="js/home.js?v=2"></script>
   <script src="js/app.js?v=11"></script>
 </body>
 </html>

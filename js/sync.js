@@ -753,11 +753,11 @@ create policy "Own creator media delete" on storage.objects
 
   async function invokeBirdieAI(payload) {
     if (!navigator.onLine) {
-      throw new Error('You appear to be offline. Reconnect to ask Birdie AI!');
+      throw new Error('You appear to be offline. Reconnect to ask Lark AI!');
     }
     const cfg = await ensureFreshSession();
     if (!cfg) {
-      throw new Error('Sign in to Cloud Sync in Settings first so Birdie AI can stay private to your account.');
+      throw new Error('Sign in to Cloud Sync in Settings first so Lark AI can stay private to your account.');
     }
 
     const url = `${cfg.url}/functions/v1/birdie-ai`;
@@ -769,10 +769,10 @@ create policy "Own creator media delete" on storage.objects
 
     const data = await parseJsonSafe(res);
     if (res.status === 404) {
-      throw new Error('The birdie-ai function is not deployed in Supabase yet. Open Settings → Birdie AI to finish the 2-minute setup!');
+      throw new Error('The birdie-ai function is not deployed in Supabase yet. Open Settings → Lark AI to finish the 2-minute setup!');
     }
     if (!res.ok || (data && data.error)) {
-      throw new Error((data && (data.error || data.message)) || `Birdie AI error (${res.status}).`);
+      throw new Error((data && (data.error || data.message)) || `Lark AI error (${res.status}).`);
     }
     return data;
   }

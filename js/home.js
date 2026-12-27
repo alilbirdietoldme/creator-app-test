@@ -201,7 +201,7 @@
               <div class="hub-counts"><span><b>${f.postedThisWeek}</b> posted</span><span><b>${f.readyToday}</b> ready today</span><span><b>${ideas.length}</b> parked</span></div>
             </div>
             <div class="hub-next">
-              <button type="button" class="hub-lark" id="hubLarkBtn" aria-label="Ask Birdie for help">${pic('larkyay', 170, 181)}</button>
+              <button type="button" class="hub-lark" id="hubLarkBtn" aria-label="Ask Lark for help">${pic('larkyay', 170, 181)}<span class="hub-lark-tag">Ask Lark</span></button>
               <div class="hub-next-words"><div class="hub-script">Start here</div><h2>${esc(start.title)}</h2><p>${esc(start.sub)}</p></div>
               <div class="hub-next-btns">${start.buttons}${queue.length > 1 ? '<button type="button" class="hub-btn hub-btn-ghost" id="hubSkipBtn">Not this one</button>' : ''}</div>
             </div>
@@ -349,6 +349,7 @@
 
   function renderResources(mount) {
     const state = app().state;
+    renderQuickRow();
     const list = state.resources || [];
     const cur = rUI.editing ? list.find((r) => r.id === rUI.editing) : null;
     mount.innerHTML = `
@@ -431,5 +432,20 @@
     return rec;
   }
 
-  window.HomeHub = { render, renderResources, getFacts, getStartQueue, parseResourceLines, safeUrl, artFor, canTalk, listenInto, RESOURCE_GROUPS };
+  /* Shortcuts row: Ask Lark plus every pinned link, in group order */
+  function renderQuickRow() {
+    const row = document.getElementById('quickRow');
+    if (!row) return;
+    const saved = app().state.resources || [];
+    const list = (saved.length ? saved : STARTER_RESOURCES).filter((r) => r.pinned && safeUrl(r.url));
+    const at = (r) => { const i = RESOURCE_GROUPS.indexOf(r.group); return i < 0 ? 99 : i; };
+    const html = `<button type="button" class="quick-lark" id="quickLarkBtn">${pic('larkyay', 30, 32)}<span>Ask Lark</span></button>`
+      + list.slice().sort((a, b) => at(a) - at(b)).map((r) => `<a href="${esc(safeUrl(r.url))}" target="_blank" rel="noopener noreferrer">${esc(r.name)}</a>`).join('');
+    if (row.dataset.now === html) return;
+    row.dataset.now = html;
+    row.innerHTML = html;
+    document.getElementById('quickLarkBtn').addEventListener('click', () => app().openBirdieChat());
+  }
+
+  window.HomeHub = { render, renderQuickRow, renderResources, getFacts, getStartQueue, parseResourceLines, safeUrl, artFor, canTalk, listenInto, RESOURCE_GROUPS };
 })(window, document);

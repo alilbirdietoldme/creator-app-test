@@ -544,6 +544,7 @@
     document.body.dataset.screen = ui.view;
     renderBirds();
     updateChrome();
+    if (window.HomeHub && window.HomeHub.renderQuickRow) window.HomeHub.renderQuickRow();
 
     const mount = document.getElementById('mainContent');
     const scrubberHost = document.getElementById('scrubberHost');
@@ -1791,13 +1792,13 @@
               <span style="font-size:0.78rem;font-weight:700;color:var(--color-brown-soft);">Tip: Changes save when you click ${isNew ? 'Add to Calendar' : 'Save Post'}</span>
             </div>
 
-            <!-- Birdie AI Draft Bar -->
+            <!-- Lark AI Draft Bar -->
             <div class="birdie-draft-bar" id="birdieDraftBar">
               <div class="birdie-draft-head">
                 <div>${B.getSVG('sassy')}</div>
                 <div>
-                  <div class="birdie-draft-title">Let Birdie draft your Posting Pack</div>
-                  <div class="birdie-draft-sub">${S.escapeHTML(B.Brain.isAIReady() ? 'AI ready — fills hook, script, on-screen text, caption, 5 hashtags, SEO, alt text & notes.' : 'Turn on Birdie AI in Settings → Birdie AI Helper to auto-fill these fields.')}</div>
+                  <div class="birdie-draft-title">Let Lark draft your Posting Pack</div>
+                  <div class="birdie-draft-sub">${S.escapeHTML(B.Brain.isAIReady() ? 'AI ready — fills hook, script, on-screen text, caption, 5 hashtags, SEO, alt text & notes.' : 'Turn on Lark AI in Settings → Lark AI Helper to auto-fill these fields.')}</div>
                 </div>
               </div>
               <div class="birdie-draft-row">
@@ -1818,7 +1819,7 @@
                   <div class="pack-field-tools">
                     ${f.isHashtags ? `<span class="counter-pill" id="count_hashtags">0 / 5 hashtags</span>` : ''}
                     ${f.isAlt ? `<span class="counter-pill" id="count_altText">0 / 300 chars</span>` : ''}
-                    ${f.key !== 'productLink' ? `<button type="button" class="btn btn-blue-soft btn-sm" data-birdie-field="${f.key}" data-birdie-label="${S.escapeHTML(f.label)}" title="Ask Birdie to draft or punch up ${S.escapeHTML(f.label)}">&#10022; Birdie</button>` : ''}
+                    ${f.key !== 'productLink' ? `<button type="button" class="btn btn-blue-soft btn-sm" data-birdie-field="${f.key}" data-birdie-label="${S.escapeHTML(f.label)}" title="Ask Lark to draft or punch up ${S.escapeHTML(f.label)}">&#10022; Lark</button>` : ''}
                     <button type="button" class="btn btn-soft btn-sm" data-copy-field="${f.key}">Copy</button>
                   </div>
                 </div>
@@ -2249,10 +2250,10 @@
     document.getElementById('field_hashtags').addEventListener('input', updateWarnings);
     document.getElementById('field_altText').addEventListener('input', updateWarnings);
 
-    // Birdie AI: Draft entire Posting Pack
+    // Lark AI: Draft entire Posting Pack
     document.getElementById('birdieDraftPackBtn').addEventListener('click', async () => {
       if (!B.Brain.isAIEnabled()) {
-        showToast('Turn on Birdie AI in Settings → Birdie AI Helper first!', { warn: true, duration: 4000 });
+        showToast('Turn on Lark AI in Settings → Lark AI Helper first!', { warn: true, duration: 4000 });
         return;
       }
       const btn = document.getElementById('birdieDraftPackBtn');
@@ -2285,20 +2286,20 @@
           filled += 1;
         });
         updateWarnings();
-        showToast((res && res.birdieNote) || `Birdie filled ${filled} field${filled === 1 ? '' : 's'}!`, { duration: 4000 });
+        showToast((res && res.birdieNote) || `Lark filled ${filled} field${filled === 1 ? '' : 's'}!`, { duration: 4000 });
       } catch (err) {
-        showToast(err.message || 'Birdie hit a snag—try again in a moment!', { warn: true, duration: 4500 });
+        showToast(err.message || 'Lark hit a snag—try again in a moment!', { warn: true, duration: 4500 });
       } finally {
         btn.disabled = false;
         btn.innerHTML = '&#10022; Draft Pack';
       }
     });
 
-    // Birdie AI: Draft or punch up a single field
+    // Lark AI: Draft or punch up a single field
     modalRoot.querySelectorAll('[data-birdie-field]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         if (!B.Brain.isAIEnabled()) {
-          showToast('Turn on Birdie AI in Settings → Birdie AI Helper first!', { warn: true, duration: 4000 });
+          showToast('Turn on Lark AI in Settings → Lark AI Helper first!', { warn: true, duration: 4000 });
           return;
         }
         const key = btn.dataset.birdieField;
@@ -2328,13 +2329,13 @@
           if (res && typeof res.value === 'string' && res.value.trim()) {
             el.value = res.value;
             updateWarnings();
-            showToast(res.birdieNote || `Birdie updated ${label}!`);
+            showToast(res.birdieNote || `Lark updated ${label}!`);
           }
         } catch (err) {
           showToast(err.message || 'Could not draft that field right now.', { warn: true, duration: 4500 });
         } finally {
           btn.disabled = false;
-          btn.innerHTML = '&#10022; Birdie';
+          btn.innerHTML = '&#10022; Lark';
         }
       });
     });
@@ -2381,7 +2382,7 @@
     document.getElementById('openTeleprompterBtn').addEventListener('click', () => {
       const scriptText = document.getElementById('field_script').value.trim();
       if (!scriptText) {
-        showToast('Add a script first so Birdie has lines to scroll!', { warn: true });
+        showToast('Add a script first so Lark has lines to scroll!', { warn: true });
         return;
       }
       openTeleprompter(scriptText, document.getElementById('packTitle').value.trim() || 'Script');
@@ -3177,7 +3178,7 @@
         <!-- Private Google Sheet Import (Step 2 — One-Way Read-Only Bridge) -->
         ${buildSheetImportCardHTML()}
 
-        <!-- Birdie AI Helper (Optional Free Gemini via Supabase Edge Function) -->
+        <!-- Lark AI Helper (Optional Free Gemini via Supabase Edge Function) -->
         ${buildBirdieAICardHTML()}
 
         <!-- Backup & Sample Data -->
@@ -3356,7 +3357,7 @@
         role: 'birdie',
         text: B.Brain.isAIReady()
           ? `Hey gorgeous! What are we brainstorming today? Ask me for 3 hooks, a punchier caption, or a quick pep talk. ${B.Brain.catchphrase}`
-          : B.Brain.getMessage('today_ready') + '\n\n(Tip: Turn on Birdie AI in Settings → Birdie AI Helper so I can write real custom ideas, hooks, and full Posting Packs for you!)'
+          : B.Brain.getMessage('today_ready') + '\n\n(Tip: Turn on Lark AI in Settings → Lark AI Helper so I can write real custom ideas, hooks, and full Posting Packs for you!)'
       }
     ];
 
@@ -3364,8 +3365,8 @@
       <div class="modal-backdrop" id="birdieChatBackdrop" role="dialog" aria-modal="true" aria-labelledby="birdieChatTitle">
         <div class="modal-panel modal-panel-sm">
           <div class="modal-header">
-            <h2 class="modal-title" id="birdieChatTitle">&#10022; Chat with Birdie</h2>
-            <button type="button" class="btn-icon" id="closeBirdieChatBtn" aria-label="Close Birdie chat">&times;</button>
+            <h2 class="modal-title" id="birdieChatTitle">&#10022; Chat with Lark</h2>
+            <button type="button" class="btn-icon" id="closeBirdieChatBtn" aria-label="Close Lark chat">&times;</button>
           </div>
           <div class="modal-body">
             <div style="display:flex;align-items:center;gap:10px;">
@@ -3410,7 +3411,7 @@
       if (!B.Brain.isAIEnabled()) {
         history.push({
           role: 'birdie',
-          text: `${B.Brain.getMessage('today_ready')}\n\n(I'm still in prewritten mode right now! Head to Settings → Birdie AI Helper whenever you want to wake up my real AI brain.)`
+          text: `${B.Brain.getMessage('today_ready')}\n\n(I'm still in prewritten mode right now! Head to Settings → Lark AI Helper whenever you want to wake up my real AI brain.)`
         });
         renderLog();
         return;
@@ -3434,25 +3435,25 @@
   function buildBirdieAICardHTML() {
     const enabled = B.Brain.isAIEnabled();
     const ready = B.Brain.isAIReady();
-    const statusLabel = ready ? 'Birdie AI Enabled' : enabled ? 'Enabled — sign in to Cloud Sync' : 'Prewritten Mode';
+    const statusLabel = ready ? 'Lark AI Enabled' : enabled ? 'Enabled — sign in to Cloud Sync' : 'Prewritten Mode';
     const statusCls = enabled && !ready ? 'is-error' : '';
 
     return `
       <section class="card settings-card settings-card-full" id="birdieAICard">
         <div class="section-label-row" style="flex-wrap:wrap;margin-bottom:6px;">
-          <h2>Birdie AI Helper (Optional — Free Gemini Tier)</h2>
+          <h2>Lark AI Helper (Optional — Free Gemini Tier)</h2>
           <span class="sync-status-pill ${statusCls}">${S.escapeHTML(statusLabel)}</span>
         </div>
         <p class="settings-help">
-          Let Birdie draft hooks, full teleprompter scripts, on-screen text, captions, 5 hashtags, SEO keywords, alt text, and filming notes—powered by a free <strong>Google Gemini API key</strong> kept strictly private inside your own Supabase account (never in the website code!).
+          Let Lark draft hooks, full teleprompter scripts, on-screen text, captions, 5 hashtags, SEO keywords, alt text, and filming notes—powered by a free <strong>Google Gemini API key</strong> kept strictly private inside your own Supabase account (never in the website code!).
         </p>
 
         <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
           <label style="display:flex;align-items:center;gap:8px;font-weight:800;cursor:pointer;">
             <input type="checkbox" id="birdieAIToggle" ${enabled ? 'checked' : ''} />
-            Enable Birdie AI features (Draft Pack, field buttons &amp; Chat)
+            Enable Lark AI features (Draft Pack, field buttons &amp; Chat)
           </label>
-          <button type="button" class="btn btn-blue-soft btn-sm" id="testBirdieAIBtn">Test Birdie AI</button>
+          <button type="button" class="btn btn-blue-soft btn-sm" id="testBirdieAIBtn">Test Lark AI</button>
         </div>
 
         <details class="tucked-away-box">
@@ -3466,10 +3467,10 @@
               <li>In your <strong>Supabase</strong> dashboard, click <strong>Edge Functions</strong> (left sidebar) → <strong>Deploy a new function</strong> → <strong>Via Editor</strong>. Name it exactly <strong><code>birdie-ai</code></strong>.</li>
               <li>Copy the code from <a href="https://github.com/alilbirdietoldme/creator-app-test/blob/main/supabase/functions/birdie-ai/index.ts" target="_blank" rel="noopener noreferrer"><code>supabase/functions/birdie-ai/index.ts</code></a>, paste it into the Supabase editor, and click <strong>Deploy function</strong>.</li>
               <li>In Supabase, go to <strong>Edge Functions → Secrets</strong> and add a secret named <strong><code>GEMINI_API_KEY</code></strong> with the key you copied from Google AI Studio.</li>
-              <li>Flip the <strong>Enable Birdie AI</strong> checkbox above and click <strong>Test Birdie AI</strong>!</li>
+              <li>Flip the <strong>Enable Lark AI</strong> checkbox above and click <strong>Test Lark AI</strong>!</li>
             </ol>
             <p style="margin:10px 0 0;font-size:0.8rem;font-weight:700;color:var(--color-brown-soft);">
-              Privacy note: On Google's free API tier (outside EU/UK/Switzerland), prompts may be used to improve Google models—so avoid pasting confidential brand contracts or private personal info into Birdie prompts.
+              Privacy note: On Google's free API tier (outside EU/UK/Switzerland), prompts may be used to improve Google models—so avoid pasting confidential brand contracts or private personal info into Lark prompts.
             </p>
           </div>
         </details>
@@ -3482,7 +3483,7 @@
     if (toggle) {
       toggle.addEventListener('change', () => {
         B.Brain.setAIEnabled(toggle.checked);
-        showToast(toggle.checked ? 'Birdie AI turned ON! Wings out. Let\'s fly.' : 'Birdie switched back to prewritten mode.');
+        showToast(toggle.checked ? 'Lark AI turned ON! Wings out. Let\'s fly.' : 'Lark switched back to prewritten mode.');
         renderSettingsView(mount);
       });
     }
@@ -3494,16 +3495,16 @@
         testBtn.textContent = 'Testing...';
         try {
           const res = await B.Brain.chat(
-            'Say a tiny enthusiastic 1-sentence hello to confirm Birdie AI is connected!',
+            'Say a tiny enthusiastic 1-sentence hello to confirm Lark AI is connected!',
             appState.settings.brandName,
             appState.settings.pillars
           );
-          showToast((res && res.reply) || 'Birdie AI responded!', { duration: 5000 });
+          showToast((res && res.reply) || 'Lark AI responded!', { duration: 5000 });
         } catch (err) {
-          showToast(err.message || 'Birdie AI is not connected yet.', { warn: true, duration: 5000 });
+          showToast(err.message || 'Lark AI is not connected yet.', { warn: true, duration: 5000 });
         } finally {
           testBtn.disabled = false;
-          testBtn.textContent = 'Test Birdie AI';
+          testBtn.textContent = 'Test Lark AI';
         }
       });
     }

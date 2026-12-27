@@ -245,3 +245,23 @@ body[data-screen='today'] .topbar-date { background: var(--paper); border-radius
 
 /* The blue floral fabric is close to the wood, so those boxes get a deeper shadow all the way around */
 .hub-tile:has(.hub-fab-blue) { box-shadow: 0 0 5px rgba(38, 20, 10, .6), 0 0 18px 4px rgba(38, 20, 10, .62), 0 10px 22px rgba(38, 20, 10, .5); }
+
+/* ---------- Shortcuts row ---------- */
+.quick-row { display: flex; align-items: center; gap: 8px; padding: 7px 28px; background: var(--paper); box-shadow: 0 3px 10px rgba(50, 28, 16, .28); position: sticky; top: var(--topbar-h); z-index: 14; overflow-x: auto; scrollbar-width: none; }
+.quick-row::-webkit-scrollbar { display: none; }
+body[data-screen='today'] .quick-row { top: 0; }
+.quick-row a, .quick-row button { flex: none; display: inline-flex; align-items: center; gap: 7px; min-height: 38px; padding: 3px 13px 0; border: 0; border-radius: 9px; background: #F1DFC0; color: var(--ink); font: 700 .98rem/1 'Josefin Sans', sans-serif; text-decoration: none; box-shadow: 0 1px 3px rgba(50, 28, 16, .22); cursor: pointer; }
+.quick-row a:hover { background: #E9D2A9; }
+.quick-row .quick-lark { background: var(--rose); color: #FFF; padding-left: 7px; }
+.quick-row .quick-lark img { margin-top: -4px; width: 30px; height: auto; }
+.quick-row :is(a, button):focus-visible { outline: 3px solid var(--deep); outline-offset: 1px; }
+.hub-lark { text-align: center; cursor: pointer; }
+.hub-lark-tag { display: inline-block; margin-top: 4px; padding: 7px 12px 4px; border-radius: 9px; background: var(--rose); color: #FFF; font: 700 .98rem/1 'Josefin Sans', sans-serif; box-shadow: 0 2px 4px rgba(50, 28, 16, .25); }
+@media (max-width: 760px) { .quick-row { padding: 7px 14px; } }
+@media (max-width: 559px) { .quick-row { display: none; } }
+@media (max-height: 680px) and (min-width: 560px) { .hub-lark-tag { display: none; } body[data-screen='today'] .topbar { height: 176px; } }
+/* Half-screen windows: show every shortcut instead of hiding some off the edge */
+@media (min-width: 560px) and (max-width: 1000px) {
+  .quick-row { flex-wrap: wrap; gap: 6px; }
+  .quick-row a, .quick-row button { min-height: 34px; padding: 3px 10px 0; font-size: .93rem; }
+}

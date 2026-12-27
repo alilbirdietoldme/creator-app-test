@@ -1,4 +1,4 @@
-// Birdie AI — Supabase Edge Function (paste into Supabase -> Edge Functions -> Via Editor)
+// Lark AI — Supabase Edge Function (paste into Supabase -> Edge Functions -> Via Editor)
 // Function name MUST be: birdie-ai
 // Secret required in Supabase -> Edge Functions -> Secrets:
 //   GEMINI_API_KEY = your free key from aistudio.google.com
@@ -11,7 +11,7 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-const BIRDIE_PERSONA = `You are Birdie, a tiny vintage robin mascot inside a solo content creator's ADHD-friendly command center.
+const BIRDIE_PERSONA = `You are Lark, a tiny blue-and-pink bird in a cozy knit sweater, the mascot inside a solo content creator's ADHD-friendly command center.
 Your voice is sassy but sweet, warm, encouraging, and gentle underneath. Never corporate, never guilt-tripping, never shaming.
 Your main catchphrase (use occasionally, not every single line) is: "Wings out. Let's fly."
 You help the creator brainstorm, punch up writing, and draft complete posting packs with practical, scroll-stopping, authentic copy.`;
@@ -125,7 +125,7 @@ async function callGemini(prompt: string, expectJson: boolean): Promise<string> 
 
   const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!text) {
-    throw new Error("Birdie didn't get a reply back from Gemini. Try again in a moment!");
+    throw new Error("Lark didn't get a reply back from Gemini. Try again in a moment!");
   }
   return text;
 }
@@ -174,7 +174,7 @@ STRICT RULES:
     "seoKeywords": "3 to 5 natural search phrases separated by commas",
     "altText": "Clear descriptive alt text strictly UNDER 280 characters",
     "notes": "Quick filming/lighting/prop tips (remind about affiliate disclosure if TikTok Shop, Walmart Creator, or Brand Collab)",
-    "birdieNote": "One short sassy-but-sweet sentence from Birdie encouraging the creator"
+    "birdieNote": "One short sassy-but-sweet sentence from Lark encouraging the creator"
   }
 - Do NOT invent fake URLs, brand names, prices, or statistics.
 - Keep the tone authentic, human, and ADHD-friendly (short sentences, zero fluff).`;
@@ -244,6 +244,6 @@ Reply warmly in 2–5 short sentences (easy to scan!). No guilt or hustle-cultur
     const reply = await callGemini(prompt, false);
     return jsonResp({ reply: reply.trim() });
   } catch (err) {
-    return jsonResp({ error: err instanceof Error ? err.message : "Something went wrong with Birdie AI." }, 500);
+    return jsonResp({ error: err instanceof Error ? err.message : "Something went wrong with Lark AI." }, 500);
   }
 });
