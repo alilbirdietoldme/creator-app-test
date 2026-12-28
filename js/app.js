@@ -595,6 +595,8 @@
       window.BusinessTools.renderIdeasBankView(mount);
     } else if (ui.view === 'boards' && window.BusinessTools) {
       window.BusinessTools.renderBoardsView(mount);
+    } else if (ui.view === 'pinboard' && window.PinBoard) {
+      window.PinBoard.render(mount);
     } else if (ui.view === 'results' && window.BusinessTools) {
       window.BusinessTools.renderResultsView(mount);
     } else if (ui.view === 'focus' && window.AdhdHelpers) {
@@ -875,6 +877,9 @@
           </div>
           <div class="modal-body">
             <div class="more-menu-grid">
+              <button type="button" class="more-menu-btn" data-jump="pinboard">
+                <span>My Board</span>
+              </button>
               <button type="button" class="more-menu-btn" data-jump="ideas">
                 <span>Parking Lot</span>
               </button>
@@ -4542,6 +4547,7 @@
       return;
     }
     if (nextView === 'scrubber' && window.HomeHub && window.HomeHub.isFilming && window.HomeHub.isFilming()) nextView = 'today';
+    if (ui.view === 'pinboard' && window.PinBoard) window.PinBoard.leave();
     ui.view = nextView;
     renderAll();
     window.scrollTo({ top: 0, behavior: 'smooth' });
