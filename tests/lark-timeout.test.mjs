@@ -114,6 +114,11 @@ const say = (text) => ({ ok: true, status: 200, json: async () => ({ candidates:
   const r = await callFunction(async () => say(JSON.stringify({ reply: 'Want me to move it?', actions: acts })), { mode: 'chat', prompt: 'move snacks to friday', week });
   assert.equal(r.body.reply, 'Want me to move it?');
   assert.deepEqual(r.body.actions, [acts[0]], 'Only real, allowed moves get through');
+  const del = { mode: 'chat', prompt: 'delete snacks', week };
+  const fib = await callFunction(async () => say(JSON.stringify({ asksForSomethingYouCannotDo: true, reply: 'Poof! Snacks is gone.', actions: [] })), del);
+  assert.match(fib.body.reply, /can't do that/, 'Lark never claims a delete');
+  const fib2 = await callFunction(async () => say(JSON.stringify({ reply: "I've moved it for you!", actions: [] })), del);
+  assert.match(fib2.body.reply, /nothing has changed/);
   console.log('PASS 7: the function only passes on safe moves');
 }
 {

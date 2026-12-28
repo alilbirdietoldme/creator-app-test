@@ -90,6 +90,8 @@ const BUSY_MSG = "Google's AI is swamped right now, so Lark couldn't get through
 const BACKUP_MODELS = ["gemini-3.6-flash", "gemini-3.5-flash-lite"];
 const BUSY_CODES = [404, 408, 429, 500, 502, 503, 504];
 
+let lastModel = "";
+
 async function askModel(model: string, geminiKey: string, body: unknown, limitMs: number) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const signal = AbortSignal.timeout(limitMs);
@@ -136,7 +138,7 @@ async function callGemini(prompt: string, expectJson: boolean, limits?: number[]
   let slow = false;
   for (let i = 0; i < models.length; i++) {
     const out: any = await askModel(models[i], geminiKey, body, waits[i] || 6000);
-    if (out.text) return out.text;
+    if (out.text) { lastModel = models[i]; return out.text; }
     console.error("Lark model problem", { model: models[i], error: out.error });
     if (!out.busy) throw new Error(out.error);
     slow = Boolean(out.slow);
@@ -168,7 +170,8 @@ ${talk || "(just started)"}
 
 CREATOR SAYS NOW: ${userPrompt}
 
-Return ONLY JSON: {"reply": "...", "actions": []}
+Return ONLY JSON: {"asksForSomethingYouCannotDo": false, "reply": "...", "actions": []}
+- asksForSomethingYouCannotDo: true when they want a post or idea deleted, published, marked posted, or edited beyond moving, adding or parking. You have NO power to do those. Then "reply" must plainly say you can't, and that they can open the post to do it themselves.
 - reply: warm, 1 to 5 short sentences, easy to scan. No guilt.
 - actions: ONLY when they ask you to change, move, add, park or reschedule something. Otherwise [].
   {"type":"move_post","postId":"an id from the list","date":"YYYY-MM-DD"}
@@ -178,6 +181,17 @@ Return ONLY JSON: {"reply": "...", "actions": []}
 - The app shows each action with a button and nothing changes until they tap it. So say "Want me to..." and never claim it is done.
 - If it is unclear which post or day they mean, ask one short question and send no actions.
 - Never invent numbers, prices or facts about their posts.`;
+}
+
+// Never let Lark claim a change that did not happen.
+const CLAIMS = /\bpoof\b|\b(?:is|are|it's|all|now|been|that's) (?:now )?(?:gone|deleted|removed|moved|parked|added|published|rescheduled|erased)\b|\bI(?:'ve| have)?(?: just)? (?:deleted|removed|moved|parked|added|published|rescheduled|erased)\b/i;
+const CANT_MSG = "I can't do that one, but I don't want to fib to you! I can move posts, add new ones and park ideas. For anything else, open the post and change it there.";
+
+function honestReply(parsed: any, actions: unknown[]): string {
+  const reply = String(parsed.reply || "").trim() || "Hmm, say that one more time for me?";
+  if (actions.length) return reply;
+  if (CLAIMS.test(reply)) return parsed.asksForSomethingYouCannotDo ? CANT_MSG : `${reply}\n\n(Just so you know, nothing has changed in your calendar.)`;
+  return reply;
 }
 
 function cleanActions(raw: any, payload: any) {
@@ -307,10 +321,8 @@ Do NOT invent fake URLs, prices, or statistics.`;
       } catch (_e) {
         throw new Error("Lark got her feathers tangled. Ask her one more time!");
       }
-      return jsonResp({
-        reply: String(parsed.reply || "").trim() || "Hmm, say that one more time for me?",
-        actions: cleanActions(parsed.actions, payload),
-      });
+      const actions = cleanActions(parsed.actions, payload);
+      return jsonResp({ reply: honestReply(parsed, actions), actions, model: lastModel });
     }
 
     // Default: chat / brainstorm / pep talk
