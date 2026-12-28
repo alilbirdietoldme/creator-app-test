@@ -1,6 +1,6 @@
 /* ==========================================================================
-   Birdie — Mascot SVG & Contextual Prewritten Helper
-   IMPORTANT: Birdie is NOT connected to AI yet and does not pretend to be.
+   Lark — Mascot SVG & Contextual Prewritten Helper
+   IMPORTANT: Lark is NOT connected to AI yet and does not pretend to be.
    All messages below are prewritten and chosen based on what's happening
    in the app.
 
@@ -39,7 +39,7 @@
         : '<path d="M87 25 L89 29 L93 31 L89 33 L87 37 L85 33 L81 31 L85 29 Z" fill="var(--color-red)"/>';
 
     return `
-      <svg viewBox="0 0 110 110" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Birdie the little mascot bird">
+      <svg viewBox="0 0 110 110" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Lark the little mascot bird">
         <circle cx="55" cy="56" r="46" fill="var(--color-blue-soft)" stroke="var(--color-tan-deep)" stroke-width="2.5" stroke-dasharray="5 4"/>
         <ellipse cx="54" cy="91" rx="22" ry="5" fill="rgba(74,47,34,0.14)"/>
         <!-- Feet -->
@@ -292,9 +292,9 @@
     getContextualTodayMessage,
 
     getLabel() {
-      if (isAIReady()) return 'Birdie • AI Helper Ready (Gemini)';
-      if (isAIEnabled()) return 'Birdie • Sign in to wake AI';
-      return 'Birdie • Prewritten helper (AI ready in Settings)';
+      if (isAIReady()) return 'Lark • AI Helper Ready (Gemini)';
+      if (isAIEnabled()) return 'Lark • Sign in to wake AI';
+      return 'Lark • Prewritten helper (AI ready in Settings)';
     },
 
     listTriggers() {
@@ -303,7 +303,12 @@
   };
 
   window.Birdie = {
-    getSVG: getBirdieSVG,
+    // Lark's face. Falls back to the drawn bird when the art isn't loaded (file://, tests).
+    getSVG: (mood) => {
+      const puzzled = /sassy|concern|worr|alert|nudge/.test(String(mood || ''));
+      return `<img class="birdie-img" src="img/${puzzled ? 'larkhm' : 'larkyay'}.webp" alt="" onerror="this.outerHTML=window.Birdie.drawBird('happy')" />`;
+    },
+    drawBird: getBirdieSVG,
     Brain: BirdieBrain,
     PREWRITTEN_LINES
   };

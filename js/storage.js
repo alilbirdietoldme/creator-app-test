@@ -10,7 +10,7 @@
   const STORAGE_KEY = 'creator_command_center_v1';
   const PRESYNC_BACKUP_KEY = 'creator_command_center_presync_backup_v1';
   const FIRST_SIGNIN_BACKUP_KEY = 'creator_command_center_first_signin_backup_v1';
-  const COLLECTION_KEYS = ['posts', 'todayTasks', 'ideas', 'collabs', 'broll', 'boards'];
+  const COLLECTION_KEYS = ['posts', 'todayTasks', 'ideas', 'collabs', 'broll', 'boards', 'resources'];
   const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 
   let lastPersistedSnapshot = null;
@@ -37,6 +37,7 @@
     return {
       brandName: 'My Creator Brand',
       handle: '@mycreatorbrand',
+      ownerName: '',
       colors: Object.assign({}, DEFAULT_COLORS),
       platforms: ['TikTok', 'YouTube', 'Facebook', 'Pinterest'],
       pillars: [
@@ -65,6 +66,7 @@
       collabs: [],
       broll: [],
       boards: [],
+      resources: [],
       weeklyRhythm: { postsPerDay: 1 },
       meta: {
         seededPhase1: false,
@@ -303,6 +305,7 @@
     base.settings.brandName = typeof settings.brandName === 'string' && settings.brandName.trim()
       ? settings.brandName : 'My Creator Brand';
     base.settings.handle = typeof settings.handle === 'string' ? settings.handle : '@mycreatorbrand';
+    base.settings.ownerName = typeof settings.ownerName === 'string' ? settings.ownerName : '';
     base.settings.colors = Object.assign({}, DEFAULT_COLORS, settings.colors || {});
     base.settings.platforms = Array.isArray(settings.platforms) && settings.platforms.length
       ? settings.platforms.filter(Boolean) : base.settings.platforms;
@@ -319,6 +322,7 @@
     base.collabs = ensureCollectionIds(raw.collabs, 'collab');
     base.broll = ensureCollectionIds(raw.broll, 'broll');
     base.boards = ensureCollectionIds(raw.boards, 'board');
+    base.resources = ensureCollectionIds(raw.resources, 'res');
     base.weeklyRhythm = Object.assign({ postsPerDay: 1 }, raw.weeklyRhythm || {});
 
     const rawMeta = raw.meta && typeof raw.meta === 'object' ? raw.meta : {};

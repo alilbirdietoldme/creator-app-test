@@ -40,7 +40,9 @@
     refresh: () => renderAll(),
     switchView: (v) => switchView(v),
     toast: (msg, opts) => showToast(msg, opts),
-    openQuickCapture: () => openQuickCaptureModal(),
+    openQuickCapture: (opts) => openQuickCaptureModal(opts),
+    openBirdieChat: () => openBirdieChatModal(),
+    openStage: (key) => openStage(key),
     openPostingPack: (postId, defaultDate, defaultPillar, opts) => openPostingPackModal(postId, defaultDate, defaultPillar, opts),
     openEditVideo: (opts) => window.EditVideo && window.EditVideo.openModal(opts),
     getPostType: (id) => getPostType(id),
@@ -117,10 +119,10 @@
   }
 
   function renderBirds() {
-    const sb = document.getElementById('sidebarBird');
-    const mb = document.getElementById('mobileBird');
-    if (sb) sb.innerHTML = B.getSVG('happy');
-    if (mb) mb.innerHTML = B.getSVG('happy');
+    ['sidebarBird', 'mobileBird'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el && !el.firstChild) el.innerHTML = '<img src="img/whisper.webp?v=2" alt="" />';
+    });
   }
 
   function updateChrome() {
@@ -184,18 +186,6 @@
       appState.settings.postTypes.find((t) => t.id === typeId) ||
       appState.settings.postTypes[0] || { id: 'regular', label: 'Regular', color: '#347798' }
     );
-  }
-
-  function getNextDeadlinePost() {
-    const todayISO = S.toISODate(new Date());
-    const upcoming = appState.posts
-      .filter((p) => p.status !== 'Posted' && p.date && p.date >= todayISO)
-      .sort((a, b) => a.date.localeCompare(b.date));
-    return upcoming[0] || null;
-  }
-
-  function ensureTop3Tasks() {
-    return appState.todayTasks.slice(0, 3);
   }
 
   function escapeRegex(str) {
@@ -548,19 +538,13 @@
     return Math.round((target - today) / (1000 * 60 * 60 * 24));
   }
 
-  function friendlyDueText(iso) {
-    const diff = daysUntil(iso);
-    if (diff === 0) return 'Due today';
-    if (diff === 1) return 'Due tomorrow';
-    if (diff > 1) return `In ${diff} days`;
-    return `${Math.abs(diff)} day${Math.abs(diff) === 1 ? '' : 's'} ago`;
-  }
-
   /* ---------- Main Render Switch ---------- */
   function renderAll() {
     applyTheme();
+    document.body.dataset.screen = ui.view;
     renderBirds();
     updateChrome();
+    if (window.HomeHub && window.HomeHub.renderQuickRow) window.HomeHub.renderQuickRow();
 
     const mount = document.getElementById('mainContent');
     const scrubberHost = document.getElementById('scrubberHost');
@@ -616,6 +600,8 @@
       window.AdhdHelpers.renderFocusView(mount);
     } else if (ui.view === 'rhythm' && window.AdhdHelpers) {
       window.AdhdHelpers.renderRhythmView(mount);
+    } else if (ui.view === 'resources') {
+      window.HomeHub.renderResources(mount);
     } else if (ui.view === 'settings') {
       renderSettingsView(mount);
     }
@@ -889,7 +875,10 @@
           <div class="modal-body">
             <div class="more-menu-grid">
               <button type="button" class="more-menu-btn" data-jump="ideas">
-                <span>Ideas &amp; Hooks</span>
+                <span>Parking Lot</span>
+              </button>
+              <button type="button" class="more-menu-btn" data-jump="resources">
+                <span>Resources</span>
               </button>
               <button type="button" class="more-menu-btn" data-jump="scrubber">
                 <span>Comment Scrubber</span>
@@ -928,292 +917,20 @@
   }
 
   /* ========================================================================
-     1. TODAY SCREEN (Calm: Top 3 tasks, next deadline, ONE big button)
+     1. HOME (the tiles live in js/home.js)
      ======================================================================== */
   function renderTodayView(mount) {
-    const tasks = ensureTop3Tasks();
-    const unfinished = tasks.find((t) => !t.done);
-    const allDone = tasks.length > 0 && !unfinished;
-    const deadlinePost = getNextDeadlinePost();
-    const hour = new Date().getHours();
-    const greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+    window.HomeHub.render(mount);
+  }
 
-    const top3HTML = tasks.length
-      ? tasks
-          .map((task) => {
-            const linked = task.postId ? appState.posts.find((p) => p.id === task.postId) : null;
-            return `
-              <li class="top3-item ${task.done ? 'done' : ''}">
-                <button type="button" class="top3-check" data-action="toggle-task" data-id="${S.escapeHTML(task.id)}" aria-label="Mark task ${task.done ? 'not done' : 'done'}">
-                  ${task.done ? '&#10003;' : ''}
-                </button>
-                <div class="top3-body">
-                  <div class="top3-title" data-action="open-task" data-id="${S.escapeHTML(task.id)}">
-                    ${S.escapeHTML(task.text)}
-                  </div>
-                  <div class="top3-meta">
-                    ${task.isSample ? '<span class="stamp-badge stamp-badge-inline">Sample</span>' : ''}
-                    ${linked ? `<span>${S.escapeHTML(linked.platform)} &bull; ${S.escapeHTML(linked.status)}</span>` : '<span>Tap to focus or edit below</span>'}
-                  </div>
-                </div>
-              </li>
-            `;
-          })
-          .join('')
-      : `<div class="empty-state" style="padding:20px;">
-           <p style="margin:0;">Your top 3 slots are open. Pick one small win below!</p>
-         </div>`;
-
-    let deadlineHTML = '';
-    if (deadlinePost) {
-      const dt = S.parseISODate(deadlinePost.date);
-      const monthShort = dt.toLocaleDateString(undefined, { month: 'short' });
-      const dayNum = dt.getDate();
-      const pt = getPostType(deadlinePost.postTypeId);
-      deadlineHTML = `
-        <div>
-          <div class="deadline-date-stamp" aria-label="Next deadline date">
-            <span class="deadline-month">${S.escapeHTML(monthShort)}</span>
-            <span class="deadline-day">${dayNum}</span>
-          </div>
-          <div class="deadline-title">${S.escapeHTML(deadlinePost.title)}</div>
-          <div class="deadline-meta">
-            ${S.escapeHTML(friendlyDueText(deadlinePost.date))} &bull; ${S.escapeHTML(deadlinePost.platform)}
-          </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px;">
-            <span class="pill-tag pill-type" style="background:${S.escapeHTML(pt.color)}">${S.escapeHTML(pt.label)}</span>
-            <span class="pill-tag status-${S.escapeHTML(deadlinePost.status)}">${S.escapeHTML(deadlinePost.status)}</span>
-          </div>
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="btn btn-primary btn-sm" id="postNowDeadlineBtn" data-post-id="${S.escapeHTML(deadlinePost.id)}">
-            Post Now
-          </button>
-          <button type="button" class="btn btn-blue-soft btn-sm" id="openDeadlineBtn" data-post-id="${S.escapeHTML(deadlinePost.id)}">
-            Open Posting Pack
-          </button>
-        </div>
-      `;
-    } else {
-      deadlineHTML = `
-        <div>
-          <h3 style="margin-bottom:8px;">All clear ahead</h3>
-          <p class="deadline-meta">No upcoming unposted deadlines on your calendar yet.</p>
-        </div>
-        <button type="button" class="btn btn-blue-soft btn-sm" id="todayGoCalendarBtn">
-          Plan on Calendar
-        </button>
-      `;
-    }
-
-    const todayCtx = B.Brain.getContextualTodayMessage(appState);
-    const birdieMood = allDone ? 'proud' : todayCtx.mood;
-    const birdieLine = allDone
-      ? B.Brain.getMessage('today_all_done')
-      : (ui.todayCustomMsg || todayCtx.text);
-
-    mount.innerHTML = `
-      <div class="today-wrap">
-        <div id="sheetBannerSlot"></div>
-        <section class="today-hero" aria-label="Today's focus">
-          <div class="today-hero-grid">
-            <div>
-              <div class="today-greeting-eyebrow">${S.escapeHTML(greet)} &bull; ${S.escapeHTML(appState.settings.brandName)}</div>
-              <h1 class="today-title">${allDone ? 'Nest is spotless.' : 'Just one thing next.'}</h1>
-              <div class="birdie-speech-inline">
-                &ldquo;${S.escapeHTML(birdieLine)}&rdquo;
-                <span class="birdie-speech-meta">${S.escapeHTML(B.Brain.getLabel())}</span>
-              </div>
-            </div>
-            <div class="today-bird-stage" id="todayBirdStage" title="Click Birdie for a pep talk!">
-              ${B.getSVG(birdieMood)}
-            </div>
-          </div>
-
-          <div class="today-cta-row">
-            <button type="button" class="btn btn-hero" id="doThisNextBtn">
-              Do this next &rarr;
-            </button>
-            <button type="button" class="btn btn-primary" id="editVideoTodayBtn">
-              Edit a Video
-            </button>
-            <button type="button" class="btn btn-blue-soft" id="askBirdieTodayBtn">
-              &#10022; Ask Birdie
-            </button>
-            <span class="next-up-hint">
-              ${
-                unfinished
-                  ? `Next: ${S.escapeHTML(unfinished.text)}`
-                  : deadlinePost
-                    ? `Next deadline: ${S.escapeHTML(deadlinePost.title)}`
-                    : 'Pick a tiny win to begin'
-              }
-            </span>
-          </div>
-        </section>
-
-        <section class="today-grid" aria-label="Top priorities and deadline">
-          <div class="card">
-            <div class="section-label-row">
-              <h2 class="section-heading">Top 3 Today</h2>
-              <span class="tiny-pill">${tasks.filter((t) => t.done).length} / ${tasks.length || 3} done</span>
-            </div>
-            <ul class="top3-list">${top3HTML}</ul>
-          </div>
-
-          <div class="card deadline-card">
-            <div>
-              <div class="section-label-row">
-                <h2 class="section-heading">Next Deadline</h2>
-              </div>
-              ${deadlineHTML}
-            </div>
-          </div>
-        </section>
-
-        <!-- Everything else tucked neatly away -->
-        <details class="tucked-away-box" id="tuckedTodayBox">
-          <summary>
-            <span>Tucked away: edit Top 3 or jump somewhere else</span>
-            <span aria-hidden="true">&#9662;</span>
-          </summary>
-          <div class="tucked-away-body" style="flex-direction:column;">
-            <form id="editTop3Form" style="display:flex;flex-direction:column;gap:8px;width:100%;">
-              ${[0, 1, 2]
-                .map((i) => {
-                  const t = appState.todayTasks[i];
-                  return `
-                    <input
-                      type="text"
-                      class="input"
-                      name="task_${i}"
-                      placeholder="Top task #${i + 1}"
-                      value="${t ? S.escapeHTML(t.text) : ''}"
-                    />
-                  `;
-                })
-                .join('')}
-              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
-                <button type="submit" class="btn btn-primary btn-sm">Save Top 3</button>
-                <button type="button" class="btn btn-soft btn-sm" id="tuckedNewPostBtn">+ New Post</button>
-                <button type="button" class="btn btn-soft btn-sm" id="tuckedCalendarBtn">Open Calendar</button>
-                <button type="button" class="btn btn-soft btn-sm" id="tuckedSettingsBtn">Settings</button>
-              </div>
-            </form>
-          </div>
-        </details>
-      </div>
-    `;
-
-    // Bind Today interactions
-    document.getElementById('todayBirdStage').addEventListener('click', () => {
-      ui.todayCustomMsg = B.Brain.getMessage(allDone ? 'today_all_done' : 'today_ready');
-      renderTodayView(mount);
-    });
-
-    document.getElementById('askBirdieTodayBtn').addEventListener('click', () => {
-      openBirdieChatModal();
-    });
-
-    const editVideoTodayBtn = document.getElementById('editVideoTodayBtn');
-    if (editVideoTodayBtn) {
-      editVideoTodayBtn.addEventListener('click', () => {
-        if (window.EditVideo) {
-          window.EditVideo.openModal();
-        }
-      });
-    }
-
-    document.getElementById('doThisNextBtn').addEventListener('click', () => {
-      const next = appState.todayTasks.slice(0, 3).find((t) => !t.done);
-      if (window.AdhdHelpers) {
-        if (next) {
-          window.AdhdHelpers.launchFocusForTask(next.text, next.postId || null);
-          return;
-        }
-        if (deadlinePost) {
-          window.AdhdHelpers.launchFocusForTask(deadlinePost.title, deadlinePost.id);
-          return;
-        }
-      }
-      if (next && next.postId && appState.posts.some((p) => p.id === next.postId)) {
-        openPostingPackModal(next.postId);
-      } else if (deadlinePost) {
-        openPostingPackModal(deadlinePost.id);
-      } else {
-        openPostingPackModal(null);
-      }
-    });
-
-    const openDl = document.getElementById('openDeadlineBtn');
-    if (openDl) {
-      openDl.addEventListener('click', () => openPostingPackModal(openDl.dataset.postId));
-    }
-    const postNowDl = document.getElementById('postNowDeadlineBtn');
-    if (postNowDl) {
-      postNowDl.addEventListener('click', () => openPostingPackModal(postNowDl.dataset.postId, null, null, { mode: 'post-now' }));
-    }
-
-    const goCal = document.getElementById('todayGoCalendarBtn');
-    if (goCal) {
-      goCal.addEventListener('click', () => switchView('calendar'));
-    }
-
-    mount.querySelectorAll('[data-action="toggle-task"]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const task = appState.todayTasks.find((t) => t.id === btn.dataset.id);
-        if (!task) return;
-        task.done = !task.done;
-        S.saveState(appState);
-        if (task.done) showToast(B.Brain.getMessage('task_checked'));
-        renderTodayView(mount);
-      });
-    });
-
-    mount.querySelectorAll('[data-action="open-task"]').forEach((el) => {
-      el.addEventListener('click', () => {
-        const task = appState.todayTasks.find((t) => t.id === el.dataset.id);
-        if (!task) return;
-        if (task.postId && appState.posts.some((p) => p.id === task.postId)) {
-          openPostingPackModal(task.postId);
-        } else {
-          const box = document.getElementById('tuckedTodayBox');
-          if (box) box.open = true;
-        }
-      });
-    });
-
-    document.getElementById('editTop3Form').addEventListener('submit', (e) => {
-      e.preventDefault();
-      const fd = new FormData(e.target);
-      const updated = [];
-      for (let i = 0; i < 3; i++) {
-        const val = String(fd.get(`task_${i}`) || '').trim();
-        if (!val) continue;
-        const prev = appState.todayTasks[i];
-        updated.push({
-          id: prev ? prev.id : S.uid('task'),
-          isSample: prev && prev.text === val ? prev.isSample : false,
-          text: val,
-          postId: prev && prev.text === val ? prev.postId : null,
-          done: prev && prev.text === val ? prev.done : false
-        });
-      }
-      appState.todayTasks = updated;
-      S.saveState(appState);
-      showToast('Top 3 saved.');
-      renderTodayView(mount);
-    });
-
-    document.getElementById('tuckedNewPostBtn').addEventListener('click', () => openPostingPackModal(null));
-    document.getElementById('tuckedCalendarBtn').addEventListener('click', () => switchView('calendar'));
-    document.getElementById('tuckedSettingsBtn').addEventListener('click', () => switchView('settings'));
-
-    if (!isUserTypingOrModalOpen()) {
-      renderSheetBannerSlot();
-    } else if (ui.pendingSheetPlan) {
-      ui.sheetBannerDeferred = true;
-    }
+  // Opens the calendar list showing just one stage from the Home cassettes.
+  function openStage(key) {
+    const stage = window.HomeHub.getFacts(appState).stages.find((x) => x.key === key);
+    const kinds = Array.from(new Set((stage ? stage.list : []).map((p) => p.status)));
+    ui.filters = { query: '', platform: '', postTypeId: '', pillar: '', status: kinds.length === 1 ? kinds[0] : '' };
+    ui.preSearchState = null;
+    ui.calView = 'list';
+    switchView('calendar');
   }
 
   /* ========================================================================
@@ -2075,13 +1792,13 @@
               <span style="font-size:0.78rem;font-weight:700;color:var(--color-brown-soft);">Tip: Changes save when you click ${isNew ? 'Add to Calendar' : 'Save Post'}</span>
             </div>
 
-            <!-- Birdie AI Draft Bar -->
+            <!-- Lark AI Draft Bar -->
             <div class="birdie-draft-bar" id="birdieDraftBar">
               <div class="birdie-draft-head">
                 <div>${B.getSVG('sassy')}</div>
                 <div>
-                  <div class="birdie-draft-title">Let Birdie draft your Posting Pack</div>
-                  <div class="birdie-draft-sub">${S.escapeHTML(B.Brain.isAIReady() ? 'AI ready — fills hook, script, on-screen text, caption, 5 hashtags, SEO, alt text & notes.' : 'Turn on Birdie AI in Settings → Birdie AI Helper to auto-fill these fields.')}</div>
+                  <div class="birdie-draft-title">Let Lark draft your Posting Pack</div>
+                  <div class="birdie-draft-sub">${S.escapeHTML(B.Brain.isAIReady() ? 'AI ready — fills hook, script, on-screen text, caption, 5 hashtags, SEO, alt text & notes.' : 'Turn on Lark AI in Settings → Lark AI Helper to auto-fill these fields.')}</div>
                 </div>
               </div>
               <div class="birdie-draft-row">
@@ -2102,7 +1819,7 @@
                   <div class="pack-field-tools">
                     ${f.isHashtags ? `<span class="counter-pill" id="count_hashtags">0 / 5 hashtags</span>` : ''}
                     ${f.isAlt ? `<span class="counter-pill" id="count_altText">0 / 300 chars</span>` : ''}
-                    ${f.key !== 'productLink' ? `<button type="button" class="btn btn-blue-soft btn-sm" data-birdie-field="${f.key}" data-birdie-label="${S.escapeHTML(f.label)}" title="Ask Birdie to draft or punch up ${S.escapeHTML(f.label)}">&#10022; Birdie</button>` : ''}
+                    ${f.key !== 'productLink' ? `<button type="button" class="btn btn-blue-soft btn-sm" data-birdie-field="${f.key}" data-birdie-label="${S.escapeHTML(f.label)}" title="Ask Lark to draft or punch up ${S.escapeHTML(f.label)}">&#10022; Lark</button>` : ''}
                     <button type="button" class="btn btn-soft btn-sm" data-copy-field="${f.key}">Copy</button>
                   </div>
                 </div>
@@ -2533,10 +2250,10 @@
     document.getElementById('field_hashtags').addEventListener('input', updateWarnings);
     document.getElementById('field_altText').addEventListener('input', updateWarnings);
 
-    // Birdie AI: Draft entire Posting Pack
+    // Lark AI: Draft entire Posting Pack
     document.getElementById('birdieDraftPackBtn').addEventListener('click', async () => {
       if (!B.Brain.isAIEnabled()) {
-        showToast('Turn on Birdie AI in Settings → Birdie AI Helper first!', { warn: true, duration: 4000 });
+        showToast('Turn on Lark AI in Settings → Lark AI Helper first!', { warn: true, duration: 4000 });
         return;
       }
       const btn = document.getElementById('birdieDraftPackBtn');
@@ -2569,20 +2286,20 @@
           filled += 1;
         });
         updateWarnings();
-        showToast((res && res.birdieNote) || `Birdie filled ${filled} field${filled === 1 ? '' : 's'}!`, { duration: 4000 });
+        showToast((res && res.birdieNote) || `Lark filled ${filled} field${filled === 1 ? '' : 's'}!`, { duration: 4000 });
       } catch (err) {
-        showToast(err.message || 'Birdie hit a snag—try again in a moment!', { warn: true, duration: 4500 });
+        showToast(err.message || 'Lark hit a snag—try again in a moment!', { warn: true, duration: 4500 });
       } finally {
         btn.disabled = false;
         btn.innerHTML = '&#10022; Draft Pack';
       }
     });
 
-    // Birdie AI: Draft or punch up a single field
+    // Lark AI: Draft or punch up a single field
     modalRoot.querySelectorAll('[data-birdie-field]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         if (!B.Brain.isAIEnabled()) {
-          showToast('Turn on Birdie AI in Settings → Birdie AI Helper first!', { warn: true, duration: 4000 });
+          showToast('Turn on Lark AI in Settings → Lark AI Helper first!', { warn: true, duration: 4000 });
           return;
         }
         const key = btn.dataset.birdieField;
@@ -2612,13 +2329,13 @@
           if (res && typeof res.value === 'string' && res.value.trim()) {
             el.value = res.value;
             updateWarnings();
-            showToast(res.birdieNote || `Birdie updated ${label}!`);
+            showToast(res.birdieNote || `Lark updated ${label}!`);
           }
         } catch (err) {
           showToast(err.message || 'Could not draft that field right now.', { warn: true, duration: 4500 });
         } finally {
           btn.disabled = false;
-          btn.innerHTML = '&#10022; Birdie';
+          btn.innerHTML = '&#10022; Lark';
         }
       });
     });
@@ -2665,7 +2382,7 @@
     document.getElementById('openTeleprompterBtn').addEventListener('click', () => {
       const scriptText = document.getElementById('field_script').value.trim();
       if (!scriptText) {
-        showToast('Add a script first so Birdie has lines to scroll!', { warn: true });
+        showToast('Add a script first so Lark has lines to scroll!', { warn: true });
         return;
       }
       openTeleprompter(scriptText, document.getElementById('packTitle').value.trim() || 'Script');
@@ -3138,7 +2855,10 @@
   /* ========================================================================
      4. QUICK CAPTURE ("Idea!" button on every screen)
      ======================================================================== */
-  function openQuickCaptureModal() {
+  function openQuickCaptureModal(opts) {
+    const wantsTalk = Boolean(opts && opts.talk);
+    const canTalk = Boolean(window.HomeHub && window.HomeHub.canTalk());
+    let listening = null;
     const modalRoot = document.getElementById('modalRoot');
     modalRoot.innerHTML = `
       <div class="modal-backdrop" id="ideaBackdrop" role="dialog" aria-modal="true" aria-labelledby="ideaModalTitle">
@@ -3150,7 +2870,7 @@
           <form id="quickIdeaForm">
             <div class="modal-body">
               <p style="margin:0;font-weight:700;color:var(--color-brown-mid);">
-                Type one quick line, save it, and jump right back to what you were doing.
+                ${canTalk ? 'Say it or type it, save it, and jump right back to what you were doing.' : 'Type one quick line, save it, and jump right back to what you were doing.'}
               </p>
               <input
                 type="text"
@@ -3160,6 +2880,7 @@
                 autocomplete="off"
                 required
               />
+              ${canTalk ? '<div class="idea-talk"><button type="button" class="btn btn-blue-soft" id="talkIdeaBtn">Say it</button><span id="talkIdeaNote" aria-live="polite"></span></div>' : ''}
             </div>
             <div class="modal-footer">
               <button type="button" class="btn btn-soft" id="cancelIdeaBtn">Cancel</button>
@@ -3171,11 +2892,29 @@
     `;
 
     const input = document.getElementById('quickIdeaInput');
-    window.setTimeout(() => input.focus(), 40);
+    if (!wantsTalk) window.setTimeout(() => input.focus(), 40);
 
     const close = () => {
+      if (listening) { try { listening.abort(); } catch (_e) { /* already stopped */ } }
       modalRoot.innerHTML = '';
     };
+
+    const talkBtn = document.getElementById('talkIdeaBtn');
+    const startTalking = () => {
+      if (listening) { listening.stop(); return; }
+      listening = window.HomeHub.listenInto(input, (st) => {
+        const note = document.getElementById('talkIdeaNote');
+        if (!note || !talkBtn.isConnected) return;
+        if (st === 'listening') { talkBtn.textContent = 'Stop'; note.textContent = 'Listening...'; return; }
+        listening = null;
+        talkBtn.textContent = 'Say it';
+        if (st === 'blocked') note.textContent = 'Your browser is blocking the microphone. You can still type it.';
+        else if (st === 'error') note.textContent = 'I didn\'t catch that. Try again, or type it.';
+        else if (note.textContent === 'Listening...') note.textContent = input.value ? 'Got it. Fix anything, then save.' : '';
+      });
+    };
+    if (talkBtn) talkBtn.addEventListener('click', startTalking);
+    if (talkBtn && wantsTalk) startTalking();
 
     document.getElementById('quickIdeaForm').addEventListener('submit', (e) => {
       e.preventDefault();
@@ -3187,7 +2926,7 @@
         title: text,
         text,
         hook: text,
-        pillar: appState.settings.pillars[0] || '',
+        pillar: '',
         tags: ['quick-capture'],
         createdAt: new Date().toISOString()
       });
@@ -3195,7 +2934,7 @@
       close();
       updateChrome();
       showToast(B.Brain.getMessage('idea_saved'));
-      if (ui.view === 'ideas' || ui.view === 'ideas-drawer') renderAll();
+      if (ui.view === 'ideas' || ui.view === 'ideas-drawer' || ui.view === 'today') renderAll();
     });
 
     document.getElementById('closeIdeaBtn').addEventListener('click', close);
@@ -3247,9 +2986,9 @@
     `;
 
     const addBtn = document.getElementById('notesAddIdeaBtn');
-    if (addBtn) addBtn.addEventListener('click', openQuickCaptureModal);
+    if (addBtn) addBtn.addEventListener('click', () => openQuickCaptureModal());
     const emptyBtn = document.getElementById('emptyAddIdeaBtn');
-    if (emptyBtn) emptyBtn.addEventListener('click', openQuickCaptureModal);
+    if (emptyBtn) emptyBtn.addEventListener('click', () => openQuickCaptureModal());
 
     mount.querySelectorAll('[data-turn-post]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -3312,6 +3051,10 @@
           <h2>Brand Name &amp; Handle</h2>
           <p class="settings-help">Appears in the sidebar, header, and browser tab.</p>
           <div class="form-grid">
+            <div class="field">
+              <label for="setOwnerName">Your first name (for the hello on Home)</label>
+              <input id="setOwnerName" class="input" type="text" value="${S.escapeHTML(s.ownerName || '')}" />
+            </div>
             <div class="field">
               <label for="setBrandName">Brand Name</label>
               <input id="setBrandName" class="input" type="text" value="${S.escapeHTML(s.brandName)}" />
@@ -3435,7 +3178,7 @@
         <!-- Private Google Sheet Import (Step 2 — One-Way Read-Only Bridge) -->
         ${buildSheetImportCardHTML()}
 
-        <!-- Birdie AI Helper (Optional Free Gemini via Supabase Edge Function) -->
+        <!-- Lark AI Helper (Optional Free Gemini via Supabase Edge Function) -->
         ${buildBirdieAICardHTML()}
 
         <!-- Backup & Sample Data -->
@@ -3462,6 +3205,7 @@
     document.getElementById('saveBrandBtn').addEventListener('click', () => {
       s.brandName = document.getElementById('setBrandName').value.trim() || 'My Creator Brand';
       s.handle = document.getElementById('setBrandHandle').value.trim();
+      s.ownerName = document.getElementById('setOwnerName').value.trim();
       S.saveState(appState);
       applyTheme();
       showToast('Brand info updated!');
@@ -3613,7 +3357,7 @@
         role: 'birdie',
         text: B.Brain.isAIReady()
           ? `Hey gorgeous! What are we brainstorming today? Ask me for 3 hooks, a punchier caption, or a quick pep talk. ${B.Brain.catchphrase}`
-          : B.Brain.getMessage('today_ready') + '\n\n(Tip: Turn on Birdie AI in Settings → Birdie AI Helper so I can write real custom ideas, hooks, and full Posting Packs for you!)'
+          : B.Brain.getMessage('today_ready') + '\n\n(Tip: Turn on Lark AI in Settings → Lark AI Helper so I can write real custom ideas, hooks, and full Posting Packs for you!)'
       }
     ];
 
@@ -3621,8 +3365,8 @@
       <div class="modal-backdrop" id="birdieChatBackdrop" role="dialog" aria-modal="true" aria-labelledby="birdieChatTitle">
         <div class="modal-panel modal-panel-sm">
           <div class="modal-header">
-            <h2 class="modal-title" id="birdieChatTitle">&#10022; Chat with Birdie</h2>
-            <button type="button" class="btn-icon" id="closeBirdieChatBtn" aria-label="Close Birdie chat">&times;</button>
+            <h2 class="modal-title" id="birdieChatTitle">&#10022; Chat with Lark</h2>
+            <button type="button" class="btn-icon" id="closeBirdieChatBtn" aria-label="Close Lark chat">&times;</button>
           </div>
           <div class="modal-body">
             <div style="display:flex;align-items:center;gap:10px;">
@@ -3667,7 +3411,7 @@
       if (!B.Brain.isAIEnabled()) {
         history.push({
           role: 'birdie',
-          text: `${B.Brain.getMessage('today_ready')}\n\n(I'm still in prewritten mode right now! Head to Settings → Birdie AI Helper whenever you want to wake up my real AI brain.)`
+          text: `${B.Brain.getMessage('today_ready')}\n\n(I'm still in prewritten mode right now! Head to Settings → Lark AI Helper whenever you want to wake up my real AI brain.)`
         });
         renderLog();
         return;
@@ -3691,25 +3435,25 @@
   function buildBirdieAICardHTML() {
     const enabled = B.Brain.isAIEnabled();
     const ready = B.Brain.isAIReady();
-    const statusLabel = ready ? 'Birdie AI Enabled' : enabled ? 'Enabled — sign in to Cloud Sync' : 'Prewritten Mode';
+    const statusLabel = ready ? 'Lark AI Enabled' : enabled ? 'Enabled — sign in to Cloud Sync' : 'Prewritten Mode';
     const statusCls = enabled && !ready ? 'is-error' : '';
 
     return `
       <section class="card settings-card settings-card-full" id="birdieAICard">
         <div class="section-label-row" style="flex-wrap:wrap;margin-bottom:6px;">
-          <h2>Birdie AI Helper (Optional — Free Gemini Tier)</h2>
+          <h2>Lark AI Helper (Optional — Free Gemini Tier)</h2>
           <span class="sync-status-pill ${statusCls}">${S.escapeHTML(statusLabel)}</span>
         </div>
         <p class="settings-help">
-          Let Birdie draft hooks, full teleprompter scripts, on-screen text, captions, 5 hashtags, SEO keywords, alt text, and filming notes—powered by a free <strong>Google Gemini API key</strong> kept strictly private inside your own Supabase account (never in the website code!).
+          Let Lark draft hooks, full teleprompter scripts, on-screen text, captions, 5 hashtags, SEO keywords, alt text, and filming notes—powered by a free <strong>Google Gemini API key</strong> kept strictly private inside your own Supabase account (never in the website code!).
         </p>
 
         <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
           <label style="display:flex;align-items:center;gap:8px;font-weight:800;cursor:pointer;">
             <input type="checkbox" id="birdieAIToggle" ${enabled ? 'checked' : ''} />
-            Enable Birdie AI features (Draft Pack, field buttons &amp; Chat)
+            Enable Lark AI features (Draft Pack, field buttons &amp; Chat)
           </label>
-          <button type="button" class="btn btn-blue-soft btn-sm" id="testBirdieAIBtn">Test Birdie AI</button>
+          <button type="button" class="btn btn-blue-soft btn-sm" id="testBirdieAIBtn">Test Lark AI</button>
         </div>
 
         <details class="tucked-away-box">
@@ -3723,10 +3467,10 @@
               <li>In your <strong>Supabase</strong> dashboard, click <strong>Edge Functions</strong> (left sidebar) → <strong>Deploy a new function</strong> → <strong>Via Editor</strong>. Name it exactly <strong><code>birdie-ai</code></strong>.</li>
               <li>Copy the code from <a href="https://github.com/alilbirdietoldme/creator-app-test/blob/main/supabase/functions/birdie-ai/index.ts" target="_blank" rel="noopener noreferrer"><code>supabase/functions/birdie-ai/index.ts</code></a>, paste it into the Supabase editor, and click <strong>Deploy function</strong>.</li>
               <li>In Supabase, go to <strong>Edge Functions → Secrets</strong> and add a secret named <strong><code>GEMINI_API_KEY</code></strong> with the key you copied from Google AI Studio.</li>
-              <li>Flip the <strong>Enable Birdie AI</strong> checkbox above and click <strong>Test Birdie AI</strong>!</li>
+              <li>Flip the <strong>Enable Lark AI</strong> checkbox above and click <strong>Test Lark AI</strong>!</li>
             </ol>
             <p style="margin:10px 0 0;font-size:0.8rem;font-weight:700;color:var(--color-brown-soft);">
-              Privacy note: On Google's free API tier (outside EU/UK/Switzerland), prompts may be used to improve Google models—so avoid pasting confidential brand contracts or private personal info into Birdie prompts.
+              Privacy note: On Google's free API tier (outside EU/UK/Switzerland), prompts may be used to improve Google models—so avoid pasting confidential brand contracts or private personal info into Lark prompts.
             </p>
           </div>
         </details>
@@ -3739,7 +3483,7 @@
     if (toggle) {
       toggle.addEventListener('change', () => {
         B.Brain.setAIEnabled(toggle.checked);
-        showToast(toggle.checked ? 'Birdie AI turned ON! Wings out. Let\'s fly.' : 'Birdie switched back to prewritten mode.');
+        showToast(toggle.checked ? 'Lark AI turned ON! Wings out. Let\'s fly.' : 'Lark switched back to prewritten mode.');
         renderSettingsView(mount);
       });
     }
@@ -3751,16 +3495,16 @@
         testBtn.textContent = 'Testing...';
         try {
           const res = await B.Brain.chat(
-            'Say a tiny enthusiastic 1-sentence hello to confirm Birdie AI is connected!',
+            'Say a tiny enthusiastic 1-sentence hello to confirm Lark AI is connected!',
             appState.settings.brandName,
             appState.settings.pillars
           );
-          showToast((res && res.reply) || 'Birdie AI responded!', { duration: 5000 });
+          showToast((res && res.reply) || 'Lark AI responded!', { duration: 5000 });
         } catch (err) {
-          showToast(err.message || 'Birdie AI is not connected yet.', { warn: true, duration: 5000 });
+          showToast(err.message || 'Lark AI is not connected yet.', { warn: true, duration: 5000 });
         } finally {
           testBtn.disabled = false;
-          testBtn.textContent = 'Test Birdie AI';
+          testBtn.textContent = 'Test Lark AI';
         }
       });
     }
@@ -4779,7 +4523,7 @@
       btn.addEventListener('click', () => switchView(btn.dataset.view));
     });
 
-    document.getElementById('quickCaptureTopBtn').addEventListener('click', openQuickCaptureModal);
+    document.getElementById('quickCaptureTopBtn').addEventListener('click', () => openQuickCaptureModal());
     document.getElementById('bannerClearSampleBtn').addEventListener('click', handleClearSamples);
 
     document.getElementById('importBackupInput').addEventListener('change', (e) => {

@@ -176,7 +176,7 @@
             <h1 class="page-title">Focus Mode</h1>
             <p class="page-subtitle">Just one task, one calm timer, and tiny check-off steps. Everything else waits outside.</p>
           </div>
-          <button type="button" class="btn btn-soft btn-sm" id="focusBackTodayBtn">&larr; Back to Today</button>
+          <button type="button" class="btn btn-soft btn-sm" id="focusBackTodayBtn">&larr; Back to Home</button>
         </div>
 
         <section class="card focus-stage">
@@ -237,7 +237,7 @@
               </div>
             </div>
 
-            <!-- Birdie + Distraction Parking -->
+            <!-- Lark + Distraction Parking -->
             <div class="focus-side-col">
               <div class="birdie-focus-card">
                 <div class="birdie-focus-avatar">${B.getSVG(focus.birdieMood)}</div>
@@ -504,7 +504,7 @@
                 ${plan.behindPosts.length} post${plan.behindPosts.length === 1 ? '' : 's'} drifted past ${plan.behindPosts.length === 1 ? 'its' : 'their'} date—no big deal!
               </h3>
               <p style="margin:0;font-size:0.88rem;font-weight:600;color:var(--color-brown-mid);">
-                Life happens. There are zero broken streaks or guilt timers here. Let Birdie glide them gently into your next open slots.
+                Life happens. There are zero broken streaks or guilt timers here. Let Lark glide them gently into your next open slots.
               </p>
             </div>
             <button type="button" class="btn btn-primary" id="gentleReshuffleBtn">
