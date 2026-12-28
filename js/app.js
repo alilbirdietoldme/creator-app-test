@@ -544,6 +544,7 @@
     document.body.dataset.screen = ui.view;
     renderBirds();
     updateChrome();
+    if (window.HomeHub && window.HomeHub.applyFilming) window.HomeHub.applyFilming();
     if (window.HomeHub && window.HomeHub.renderQuickRow) window.HomeHub.renderQuickRow();
 
     const mount = document.getElementById('mainContent');
@@ -4512,6 +4513,7 @@
       openMobileMoreMenu();
       return;
     }
+    if (nextView === 'scrubber' && window.HomeHub && window.HomeHub.isFilming && window.HomeHub.isFilming()) nextView = 'today';
     ui.view = nextView;
     renderAll();
     window.scrollTo({ top: 0, behavior: 'smooth' });

@@ -288,3 +288,6 @@ body[data-screen='today'] .quick-row { top: 0; }
 .hub-acct { flex: none; font: 700 .82rem/1 'Josefin Sans', sans-serif; padding: 5px 7px 2px; border-radius: 6px; background: #F6DADC; color: #7E2036; }
 .hub-acct-1 { background: #D3E6EB; color: #1F4654; }
 @media (min-width: 1001px) { .quick-row { gap: 7px; } .quick-row a { padding: 3px 11px 0; } }
+
+/* Filming mode: Comment Scrubber disappears from every menu */
+body.is-filming [data-view='scrubber'], body.is-filming [data-go='scrubber'], body.is-filming [data-jump='scrubber'], body.is-filming #scrubberHost { display: none !important; }

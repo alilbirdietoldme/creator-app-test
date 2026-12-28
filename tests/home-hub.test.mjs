@@ -325,6 +325,22 @@ await test('Real Chrome: every Home and Resources button does its job', async ()
     await cdp('Page.reload'); await wait(900);
     assert.equal(await evalJs('CreatorApp.state.resources.length'), 1, 'Links survive a reload');
 
+    // Filming mode: nothing private on any screen, and it all comes back afterwards
+    await evalJs(`(() => { CreatorApp.state.resources.push({ id: 'g1', name: 'Secret HQ', url: 'https://drive.google.com/drive/x', group: 'My stuff', pinned: true }); CreatorApp.save(); CreatorApp.switchView('today'); })()`);
+    await wait(150);
+    const seen = () => evalJs(`(() => { let out = ''; ['today', 'resources', 'calendar'].forEach((v) => { CreatorApp.switchView(v); out += document.body.innerText; }); CreatorApp.switchView('more-menu'); out += document.body.innerText; document.querySelectorAll('.modal-backdrop').forEach((m) => m.click()); CreatorApp.switchView('today'); return out; })()`);
+    assert.match(await seen(), /Secret HQ/);
+    await click('#hubFilmBtn');
+    const filmed = await seen();
+    assert.doesNotMatch(filmed, /scrubber/i);
+    assert.doesNotMatch(filmed, /Secret HQ|onerror/);
+    assert.equal(await evalJs(`(CreatorApp.switchView('scrubber'), CreatorApp.ui.view)`), 'today', 'Scrubber cannot be opened by accident');
+    await cdp('Page.reload'); await wait(900);
+    assert.doesNotMatch(await seen(), /Secret HQ|scrubber/i, 'Stays on after a reload');
+    await click('#hubFilmBtn');
+    assert.match(await seen(), /scrubber/i);
+    await evalJs(`(() => { CreatorApp.state.resources = CreatorApp.state.resources.filter((r) => r.id !== 'g1'); CreatorApp.save(); })()`);
+
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1366, height: 768, deviceScaleFactor: 1, mobile: false });
     await home();
     assert.ok((await overflow()) <= 0, 'Home must not scroll sideways on a laptop');
