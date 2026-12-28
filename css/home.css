@@ -265,3 +265,9 @@ body[data-screen='today'] .quick-row { top: 0; }
   .quick-row { flex-wrap: wrap; gap: 6px; }
   .quick-row a, .quick-row button { min-height: 34px; padding: 3px 10px 0; font-size: .93rem; }
 }
+
+/* Parking lot: the bug up top, a mic and a typewriter on the buttons */
+.hub-lot { align-items: flex-start; }
+.hub-lot-car { flex: none; width: 128px; height: auto; margin: -6px -4px 0 0; }
+.hub-lot-btns .hub-btn { gap: 9px; }
+.hub-lot-btns .hub-btn img { flex: none; width: auto; height: 36px; margin: -3px 0 1px; }

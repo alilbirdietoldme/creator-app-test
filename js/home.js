@@ -181,8 +181,8 @@
     const tapes = f.stages.map((s) => `<button type="button" class="hub-tape" data-stage="${s.key}"><span class="hub-tape-pic">${pic(s.art, 278, 177)}<span class="hub-tape-label" aria-hidden="true">${s.key}</span></span><b>${s.list.length} ${s.key.toLowerCase().replace(/s$/, s.list.length === 1 ? '' : 's')}</b><em>${esc(s.sample ? s.sample.title : '')}</em></button>`).join('');
 
     const ideas = state.ideas || [];
-    const lotBody = `<div class="hub-lot"><div>${ideas.slice(0, 2).map((i) => `<button type="button" class="hub-idea" data-open-idea="${esc(i.id)}">${esc(i.title || i.text || i.hook)}</button>`).join('') || '<p class="hub-quiet">Got an idea that isn\'t for right now? Park it here.</p>'}</div>${pic('mic', 76, 76, 'hub-thumb')}</div>
-      <div class="hub-chips">${canTalk() ? '<button type="button" class="hub-btn hub-btn-deep" id="hubTalkBtn">Say an idea</button>' : ''}<button type="button" class="hub-btn" id="hubTypeBtn">Type it</button>${ideas.length > 2 ? linkBtn(`See all ${ideas.length}`, 'data-go="ideas"') : ''}</div>`;
+    const lotBody = `<div class="hub-lot"><div>${ideas.slice(0, 2).map((i) => `<button type="button" class="hub-idea" data-open-idea="${esc(i.id)}">${esc(i.title || i.text || i.hook)}</button>`).join('') || '<p class="hub-quiet">Got an idea that isn\'t for right now? Park it here.</p>'}</div>${pic('beetle', 168, 112, 'hub-lot-car')}</div>
+      <div class="hub-chips hub-lot-btns">${canTalk() ? `<button type="button" class="hub-btn hub-btn-deep" id="hubTalkBtn">${pic('miccut', 30, 40)}<span>Say an idea</span></button>` : ''}<button type="button" class="hub-btn" id="hubTypeBtn">${pic('typewriter', 48, 40)}<span>Type it</span></button>${ideas.length > 2 ? linkBtn(`See all ${ideas.length}`, 'data-go="ideas"') : ''}</div>`;
 
     const saved = (state.resources || []).filter((r) => r.pinned);
     const shown = (state.resources || []).length ? saved : STARTER_RESOURCES.filter((r) => r.pinned);
