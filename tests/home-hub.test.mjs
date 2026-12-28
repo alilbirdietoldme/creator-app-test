@@ -275,6 +275,20 @@ await test('Real Chrome: every Home and Resources button does its job', async ()
       await home();
     }
 
+    // Mail and Drive boxes: absent until connected, newest first, hide sticks, text is never run as HTML
+    assert.equal(await evalJs(`!!document.getElementById('hubMail')`), false, 'No empty mail box before it is connected');
+    await evalJs(`(() => { localStorage.birdie_feeds_v1 = JSON.stringify({ updatedAt: new Date().toISOString(), mail: [{ account: 'Main', from: 'Old', subject: 'a', at: '2026-01-01T00:00:00Z', url: 'https://mail.google.com/' }, { account: 'Brand deals', from: '<img src=x onerror=window.__bad=1>', subject: 'b', at: '2026-02-01T00:00:00Z', url: 'javascript:alert(1)' }], drive: [] }); CreatorApp.switchView('today'); })()`);
+    await wait(200);
+    assert.match(await text('#hubMail .hub-feed-item'), /onerror/, 'Newest first, shown as plain text');
+    assert.equal(await evalJs('window.__bad || 0'), 0);
+    assert.equal(await evalJs(`document.querySelector('#hubMail .hub-feed-item').getAttribute('href')`), 'https://mail.google.com/');
+    assert.ok((await overflow()) <= 0, 'Feeds must not cause sideways scroll at 390px');
+    await click('#hubMail [data-feeds-hide]');
+    assert.equal(await evalJs(`document.querySelectorAll('.hub-feed-item').length`), 0, 'Hide clears both boxes');
+    await click('#hubDrive [data-feeds-hide]');
+    assert.equal(await evalJs(`document.querySelectorAll('#hubMail .hub-feed-item').length`), 2);
+    assert.equal(await evalJs(`JSON.stringify(CreatorApp.state).includes('onerror')`), false, 'Mail never enters synced data');
+
     // Resources
     await evalJs(`CreatorApp.switchView('resources')`); await wait(150);
     assert.ok((await overflow()) <= 0, 'Resources must not scroll sideways at 390px');

@@ -131,6 +131,46 @@
   const row = (art, title, sub, attrs, subCls) => `<button type="button" class="hub-row" ${attrs}>${pic(art, 58, 58, 'hub-thumb')}<span><b>${esc(title)}</b><em class="${subCls || ''}">${esc(sub)}</em></span></button>`;
   const linkBtn = (label, attrs) => `<button type="button" class="hub-link" ${attrs}>${esc(label)}</button>`;
 
+  /* ---------- Mail and Drive feeds ----------
+     Shown only once a feed has been saved on this device. Kept out of the synced app data on purpose.
+     localStorage.birdie_feeds_v1 = JSON.stringify({
+       updatedAt: ISO time,
+       mail:  [{ account: 'Brand deals', from, subject, at: ISO time, url, unread: true }],
+       drive: [{ name, kind: 'Sheet', at: ISO time, url }]
+     }) */
+  const FEEDS_KEY = 'birdie_feeds_v1';
+  const FEEDS_HIDDEN_KEY = 'birdie_feeds_hidden';
+  function readFeeds() {
+    try {
+      const d = JSON.parse(localStorage.getItem(FEEDS_KEY) || 'null');
+      if (!d) return null;
+      const byTime = (a, b) => String(b.at || '').localeCompare(String(a.at || ''));
+      const ok = (list) => (Array.isArray(list) ? list.filter(Boolean).sort(byTime).slice(0, 25) : []);
+      return { updatedAt: d.updatedAt, mail: ok(d.mail), drive: ok(d.drive), hidden: localStorage.getItem(FEEDS_HIDDEN_KEY) === '1' };
+    } catch (_e) { return null; }
+  }
+  function ago(iso) {
+    const mins = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+    if (!Number.isFinite(mins)) return '';
+    if (mins < 1) return 'just now';
+    if (mins < 60) return `${mins} min ago`;
+    if (mins < 1440) return `${Math.round(mins / 60)} hr ago`;
+    return shortDate(S.toISODate(new Date(iso)));
+  }
+  function feedsHTML() {
+    const d = readFeeds();
+    if (!d) return '';
+    const hideBtn = linkBtn(d.hidden ? 'Show' : 'Hide', `data-feeds-hide aria-label="${d.hidden ? 'Show' : 'Hide'} mail and Drive"`);
+    const item = (url, inner, cls) => `<a class="hub-feed-item ${cls}" href="${esc(safeUrl(url) || 'https://mail.google.com/')}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
+    const body = (list, empty, make) => `<div class="hub-feed-top"><span>${d.hidden ? 'Hidden, so you can film' : `Checked ${esc(ago(d.updatedAt))}`}</span>${hideBtn}</div>`
+      + (d.hidden ? '' : `<div class="hub-feed" tabindex="0">${list.length ? list.map(make).join('') : `<p class="hub-quiet">${empty}</p>`}</div>`);
+    const accounts = [...new Set(d.mail.map((m) => m.account))];
+    return `<div class="hub-grid hub-grid-two">
+      ${tile('hubMail', 'must', 'Mail', body(d.mail, 'No mail waiting.', (m) => item(m.url, `<span class="hub-feed-who"><b>${esc(m.from)}</b><i class="hub-acct hub-acct-${accounts.indexOf(m.account) % 2}">${esc(m.account)}</i><time>${esc(ago(m.at))}</time></span><span class="hub-feed-sub">${esc(m.subject)}</span>`, m.unread ? 'is-unread' : '')))}
+      ${tile('hubDrive', 'blue', 'Drive', body(d.drive, 'Nothing changed lately.', (x) => item(x.url, `<span class="hub-feed-who"><b>${esc(x.name)}</b><time>${esc(ago(x.at))}</time></span><span class="hub-feed-sub">${esc(x.kind || 'File')}</span>`, '')))}
+    </div>`;
+  }
+
   /* ======================================================================
      HOME
      ====================================================================== */
@@ -212,6 +252,7 @@
           ${tile('hubMissed', 'ging', 'Did it go out?', missedBody, f.missed.length ? pic('larkhm', 76, 108, 'hub-peek') : '')}
           ${tile('hubDeadlines', 'must', 'Brand deadlines', dueBody, bloom('b5'))}
         </div>
+        ${feedsHTML()}
         ${tile('hubStages', 'paper', 'Where your videos are', `<div class="hub-tapes">${tapes}</div>`)}
         <div class="hub-grid">
           ${tile('hubLot', 'must', 'Parking lot', lotBody)}
@@ -251,6 +292,11 @@
     const each = (sel, fn) => mount.querySelectorAll(sel).forEach((el) => el.addEventListener('click', () => fn(el)));
 
     each('[data-go]', (el) => app().switchView(el.dataset.go));
+    each('[data-feeds-hide]', () => {
+      const hidden = localStorage.getItem(FEEDS_HIDDEN_KEY) === '1';
+      try { localStorage.setItem(FEEDS_HIDDEN_KEY, hidden ? '0' : '1'); } catch (_e) { /* storage full or blocked */ }
+      render(mount);
+    });
     each('[data-open-post]', (el) => app().openPostingPack(el.dataset.openPost));
     each('[data-open-collab]', (el) => window.BusinessTools && window.BusinessTools.openCollabModal(el.dataset.openCollab));
     each('[data-open-idea]', (el) => window.BusinessTools && window.BusinessTools.openIdeaModal(el.dataset.openIdea));
