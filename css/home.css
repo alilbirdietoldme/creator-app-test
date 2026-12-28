@@ -5,7 +5,7 @@
 :root {
   --font-display: 'Gloock', Georgia, serif;
   --font-body: 'Josefin Sans', 'Segoe UI', system-ui, sans-serif;
-  --font-script: 'Sacramento', cursive;
+  --font-script: 'Beth Ellen', cursive;
   --font-hand: 'Caveat', cursive;
   --paper: #FDF6E8;
   --ink: #3B2A24;
@@ -35,8 +35,8 @@ body[data-screen='today'] .topbar-date { background: var(--paper); border-radius
 .brand-bird img { width: 150px; height: 150px; display: block; filter: drop-shadow(0 3px 6px rgba(50, 28, 16, .35)); }
 .brand-bird-sm img { width: 44px; height: 44px; display: block; }
 .brand-text { width: 100%; }
-.brand-name { font: 400 2.1rem/1.1 var(--font-script); color: var(--rose); -webkit-text-stroke: .8px currentColor; white-space: normal; overflow: visible; padding: 4px 0; }
-.brand-name-sm { font: 400 1.6rem/1.2 var(--font-script); color: var(--rose); -webkit-text-stroke: .6px currentColor; padding-top: 4px; }
+.brand-name { font: 400 1.35rem/1.3 var(--font-script); text-transform: lowercase; color: var(--rose); white-space: normal; overflow: visible; padding: 4px 0; }
+.brand-name-sm { font: 400 1rem/1.3 var(--font-script); text-transform: lowercase; color: var(--rose); padding-top: 4px; }
 .brand-handle { color: var(--ink-soft); font-size: .92rem; }
 .nav-item { font: 400 1.1rem/1.15 var(--font-display); color: var(--ink); border: 0; border-radius: 9px; }
 .nav-item.active { background: var(--sky); box-shadow: none; }
@@ -56,8 +56,8 @@ body[data-screen='today'] .topbar-date { background: var(--paper); border-radius
 .hub-start { position: relative; padding: 26px; border-radius: 12px; background: var(--paper) url('../img/paper.webp') center / auto 260px; box-shadow: var(--lift); }
 .hub-start-paper { background: #FFFAF0; border-radius: 9px; box-shadow: 0 6px 16px rgba(50, 28, 16, .26); padding: 26px 28px; }
 .hub-hello { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 24px; }
-.hub-hello h1, .hub-script { font-family: var(--font-script); -webkit-text-stroke: .9px currentColor; }
-.hub-hello h1 { font-size: 3.2rem; line-height: 1.15; color: var(--rose); padding-top: 10px; }
+.hub-hello h1, .hub-script { font-family: var(--font-script); }
+.hub-hello h1 { font-size: 1.85rem; line-height: 1.15; color: var(--rose); padding-top: 10px; }
 .hub-counts { display: flex; flex-wrap: wrap; gap: 4px 20px; font-weight: 700; }
 .hub-counts b { font: 400 1.75rem var(--font-display); }
 .hub-next { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
@@ -67,7 +67,7 @@ body[data-screen='today'] .topbar-date { background: var(--paper); border-radius
 .hub-next-words { flex: 1 1 240px; min-width: 0; }
 .hub-next-words h2 { font-size: 1.8rem; line-height: 1.2; margin: 2px 0 5px; overflow-wrap: anywhere; }
 .hub-next-words p { margin: 0; font-weight: 600; font-size: 1.05rem; }
-.hub-script { font-size: 2.5rem; line-height: 1.15; color: var(--rust); }
+.hub-script { font-size: 1.45rem; line-height: 1.15; color: var(--rust); }
 .hub-next-btns, .hub-chips { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; }
 
 .hub-btn { min-height: 46px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 9px; padding: 3px 15px 0; background: #F1DFC0; color: var(--ink); font-weight: 700; font-size: 1rem; line-height: 1.15; text-decoration: none; box-shadow: 0 2px 4px rgba(50, 28, 16, .22); transition: filter .15s ease, transform .12s ease; }
@@ -157,7 +157,7 @@ body[data-screen='today'] .topbar-date { background: var(--paper); border-radius
   body[data-screen='today'] .topbar-mobile-brand { background: var(--paper); border-radius: 9px; padding: 4px 12px 4px 5px; box-shadow: 0 3px 8px rgba(50, 28, 16, .35); }
   .hub-start { padding: 18px; }
   .hub-start-paper { padding: 24px 18px 34px; }
-  .hub-hello h1 { font-size: 2.7rem; }
+  .hub-hello h1 { font-size: 1.6rem; }
   .hub-next { gap: 8px; }
   .hub-next-btns { width: 100%; }
   .hub-next-btns .hub-btn { flex: 1 1 auto; }
@@ -215,7 +215,7 @@ body[data-screen='today'] .topbar-date { background: var(--paper); border-radius
   body[data-screen='today'] .topbar { height: 178px; background-position: center 78%; }
   .hub-start { padding: 14px; }
   .hub-start-paper { padding: 14px 22px 16px; }
-  .hub-hello h1 { font-size: 2.3rem; }
+  .hub-hello h1 { font-size: 1.35rem; }
   .hub-lark img { width: 104px; height: auto; }
   .hub-bloom.b1 { width: 84px; }
   .hub-bloom.b2 { left: 60px; }
