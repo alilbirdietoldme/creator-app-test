@@ -988,8 +988,10 @@
   function renderBoardsView(mount) {
     const app = getApp();
     const state = app.state;
+    // Pieces pinned on My Board live in the same list but have their own page.
+    const inspoPins = state.boards.filter((p) => !(p && p.kind === 'cork'));
     const boardNames = Array.from(
-      new Set(['Hooks I Love', 'Vintage Aesthetics', ...state.boards.map((p) => p.board || 'General')])
+      new Set(['Hooks I Love', 'Vintage Aesthetics', ...inspoPins.map((p) => p.board || 'General')])
     );
 
     mount.innerHTML = `
@@ -1017,10 +1019,10 @@
       </section>
 
       <div class="board-chip-row">
-        <button type="button" class="board-chip ${bUI.activeBoard === 'all' ? 'active' : ''}" data-board="all">All Boards (${state.boards.length})</button>
+        <button type="button" class="board-chip ${bUI.activeBoard === 'all' ? 'active' : ''}" data-board="all">All Boards (${inspoPins.length})</button>
         ${boardNames
           .map((bn) => {
-            const cnt = state.boards.filter((p) => (p.board || 'General') === bn).length;
+            const cnt = inspoPins.filter((p) => (p.board || 'General') === bn).length;
             return `<button type="button" class="board-chip ${bUI.activeBoard === bn ? 'active' : ''}" data-board="${S.escapeHTML(bn)}">${S.escapeHTML(bn)} (${cnt})</button>`;
           })
           .join('')}
@@ -1034,8 +1036,8 @@
       if (!stage) return;
       const inBoard =
         bUI.activeBoard === 'all'
-          ? state.boards
-          : state.boards.filter((p) => (p.board || 'General') === bUI.activeBoard);
+          ? inspoPins
+          : inspoPins.filter((p) => (p.board || 'General') === bUI.activeBoard);
       const visiblePins = inBoard.filter((p) =>
         textMatchesWords([p.title, p.note, p.board, p.link], bUI.boardSearch)
       );

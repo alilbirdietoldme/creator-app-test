@@ -1,0 +1,83 @@
+/* My Board: corkboard with posters, photos, notes and stickers */
+.cork-head { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+.cork-adds { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cork-adds .btn { min-height: 42px; }
+.cork-back { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; color: var(--ink-soft); }
+.cork-back select { width: auto; min-height: 42px; }
+.cork-zoom, .cork-short { display: none; }
+.cork-bar { position: sticky; top: 72px; z-index: 6; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--paper); border-radius: 12px; box-shadow: var(--lift); padding: 10px 14px; margin-bottom: 14px; color: var(--ink); }
+.cork-bar[hidden] { display: none; }
+.cork-bar strong { font: 400 1.1rem/1 var(--font-display); padding: 0 6px 0 2px; }
+.cork-hint { color: var(--ink-soft); font-weight: 600; }
+.cork-undo { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; margin-left: auto; }
+.cork-stickers { display: flex; gap: 6px; flex-wrap: wrap; flex: 1; }
+.cork-stickers button { width: 66px; height: 66px; padding: 6px; border: 0; border-radius: 10px; background: #F6E8CE; cursor: pointer; }
+.cork-stickers button:hover { background: var(--sky); }
+.cork-stickers img { width: 100%; height: 100%; object-fit: contain; }
+
+.cork-view { overflow-x: auto; overflow-y: hidden; border-radius: 14px; box-shadow: var(--lift); -webkit-overflow-scrolling: touch; }
+#corkRoom { position: relative; overflow: hidden; border-radius: 14px; }
+.cork-stage { position: relative; width: 1200px; transform-origin: 0 0; box-shadow: inset 0 0 70px rgba(60, 32, 14, .38), inset 0 4px 14px rgba(40, 20, 8, .45); }
+.cork-b-cork { background: #CBA170 url('../img/cork.webp') 0 0 / 420px; }
+.cork-b-floral { background: url('../img/floral.webp') 0 0 / 700px; }
+.cork-b-ging { background: url('../img/pinkging.webp') 0 0 / 700px; }
+.cork-b-wood { background: #8DB9C8 url('../img/wood.webp') top center / 1366px auto; }
+.cork-stage.is-drop::after { content: 'Drop it here!'; position: absolute; inset: 0; display: grid; place-items: center; font: 400 3rem/1 var(--font-display); color: #fff; background: rgba(163, 50, 74, .55); z-index: 100000; pointer-events: none; }
+
+.cork-piece { position: absolute; left: 0; top: 0; cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.cork-piece.is-picked { touch-action: none; }
+.cork-piece.is-moving { cursor: grabbing; }
+.cork-piece img { display: block; width: 100%; height: auto; -webkit-user-drag: none; }
+.cork-piece:focus { outline: none; }
+.cork-piece:focus-visible, .cork-piece.is-picked { outline: 3px solid var(--rose); outline-offset: 5px; border-radius: 4px; }
+.cork-piece.is-moving > img, .cork-photo.is-moving, .cork-note.is-moving { filter: drop-shadow(0 18px 18px rgba(40, 20, 8, .4)); }
+.cork-size { position: absolute; right: -20px; bottom: -20px; width: 36px; height: 36px; border-radius: 50%; background: var(--rose); box-shadow: 0 2px 6px rgba(40, 20, 8, .5); cursor: nwse-resize; touch-action: none; }
+.cork-size::before { content: ''; position: absolute; inset: 11px; background: linear-gradient(135deg, transparent 42%, #fff 42% 58%, transparent 58%); transform: rotate(90deg); }
+
+.cork-note { padding: 34px 18px 20px; min-height: 170px; box-shadow: 0 2px 3px rgba(50, 28, 16, .3), 0 12px 16px -6px rgba(50, 28, 16, .45); font: 600 29px/1.12 var(--font-hand); color: #3B2A24; }
+.cork-c-yellow { background: linear-gradient(175deg, #F9DE8B, #F6D272); }
+.cork-c-pink { background: linear-gradient(175deg, #F9C3CF, #F4AFC0); }
+.cork-c-blue { background: linear-gradient(175deg, #BFE1E6, #A5D2DA); }
+.cork-c-cream { background: linear-gradient(175deg, #FFF8E9, #F7EAD0); }
+.cork-c-coral { background: linear-gradient(175deg, #FBC0A9, #F6AA8E); }
+.cork-words { white-space: pre-wrap; overflow-wrap: anywhere; }
+textarea.cork-words { display: block; width: 100%; min-height: 90px; border: 0; padding: 0; margin: 0; background: transparent; font: inherit; color: inherit; resize: none; outline: none; overflow: hidden; user-select: text; -webkit-user-select: text; }
+.cork-photo { background: #FFFDF7; padding: 12px 12px 34px; box-shadow: 0 2px 3px rgba(50, 28, 16, .3), 0 12px 18px -4px rgba(50, 28, 16, .45); }
+.cork-photo .cork-words { margin: 10px 2px -22px; text-align: center; font: 600 25px/1.1 var(--font-hand); color: #3B2A24; }
+.cork-photo textarea.cork-words { min-height: 30px; }
+.cork-poster img { box-shadow: 0 2px 3px rgba(50, 28, 16, .3), 0 14px 22px -4px rgba(50, 28, 16, .5); }
+.cork-sticker img { filter: drop-shadow(0 4px 5px rgba(50, 28, 16, .4)); }
+.cork-piece.is-missing { min-height: 120px; background: #F6E8CE; }
+.cork-piece.is-missing > img { visibility: hidden; }
+.cork-piece.is-missing::after { content: 'This picture needs the internet and your cloud sign-in.'; position: absolute; inset: 24px 14px auto; text-align: center; font-weight: 600; }
+
+.cork-pin { position: absolute; top: 8px; left: 50%; width: 22px; height: 22px; margin-left: -11px; border-radius: 50%; background: radial-gradient(circle at 34% 30%, #F9A9B8 0 12%, #C93B58 38%, #8E2439 100%); box-shadow: 3px 6px 5px rgba(40, 20, 8, .45); pointer-events: none; }
+.cork-pin.is-left { left: 16px; }
+.cork-pin.is-right { left: auto; right: 6px; background: radial-gradient(circle at 34% 30%, #D5F1F4 0 12%, #4E9DAE 38%, #2B596B 100%); }
+.cork-c-pink .cork-pin, .cork-c-coral .cork-pin { background: radial-gradient(circle at 34% 30%, #D5F1F4 0 12%, #4E9DAE 38%, #2B596B 100%); }
+.cork-c-blue .cork-pin { background: radial-gradient(circle at 34% 30%, #FFF0BD 0 12%, #E2AE3A 38%, #A87516 100%); }
+.cork-tape { position: absolute; top: -15px; left: 50%; width: 96px; height: 30px; margin-left: -48px; background: repeating-linear-gradient(90deg, rgba(244, 157, 180, .82) 0 10px, rgba(255, 236, 226, .85) 10px 20px); transform: rotate(-3deg); box-shadow: 0 2px 3px rgba(50, 28, 16, .2); pointer-events: none; }
+.cork-empty { position: absolute; left: 50%; top: 170px; width: 480px; margin-left: -240px; text-align: center; background: #FFFAF0; border-radius: 12px; box-shadow: var(--lift); padding: 26px 30px 30px; color: var(--ink); font-size: 21px; }
+.cork-empty img { width: 150px; margin-top: -90px; }
+.cork-empty h2 { font: 400 34px/1.1 var(--font-display); margin: 10px 0; }
+
+@media (max-width: 900px) {
+  .main-content > .cork-head { padding: 14px 16px; gap: 8px; margin-bottom: 10px; }
+  .cork-head .page-title { font-size: 1.6rem; }
+  .cork-head .page-subtitle, .cork-long { display: none; }
+  .cork-adds { width: 100%; display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
+  .cork-adds .btn { padding: 0 4px; width: 100%; font-size: .92rem; white-space: nowrap; }
+  .cork-back { grid-column: span 3; font-size: .92rem; }
+  .cork-back select { flex: 1; }
+  .cork-short { display: inline; }
+  .cork-zoom { display: inline-flex; justify-content: center; }
+  .cork-bar { position: static; padding: 9px 12px; margin-bottom: 10px; font-size: .95rem; }
+  /* Tools sit just above the bottom menu, so the board never jumps when you pick something up. */
+  .cork-bar.is-tools { position: fixed; left: 0; right: 0; top: auto; bottom: calc(var(--cork-nav, 72px)); margin: 0; border-radius: 14px 14px 0 0; z-index: 40; flex-wrap: nowrap; overflow-x: auto; box-shadow: 0 -6px 16px rgba(50, 28, 16, .35); }
+  .cork-bar.is-tools > * { flex: none; }
+  .cork-bar.is-tools .cork-undo { margin-left: 0; }
+  .cork-stickers { flex-wrap: nowrap; }
+  .cork-stage .cork-empty { left: 20px; margin-left: 0; }
+  .cork-view { margin-bottom: 76px; }
+}
+@media (prefers-reduced-motion: no-preference) { .cork-piece.is-moving { transition: none; } }
