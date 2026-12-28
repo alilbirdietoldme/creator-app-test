@@ -278,8 +278,8 @@
       });
     },
 
-    async chat(prompt, brandName, pillars) {
-      return await this.callAI({ mode: 'chat', prompt, brandName, pillars });
+    async chat(prompt, brandName, pillars, extra) {
+      return await this.callAI(Object.assign({ mode: 'chat', prompt, brandName, pillars }, extra || {}));
     },
 
     async ask(event, context) {

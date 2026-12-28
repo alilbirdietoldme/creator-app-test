@@ -751,6 +751,10 @@ create policy "Own creator media delete" on storage.objects
     return { ok: true };
   }
 
+  const AI_TIMEOUT_MS = 35000;
+  const AI_PACK_TIMEOUT_MS = 70000;
+  const AI_SLOW_MESSAGE = 'Lark is taking too long to think right now. Try again in a minute!';
+
   async function invokeBirdieAI(payload) {
     if (!navigator.onLine) {
       throw new Error('You appear to be offline. Reconnect to ask Lark AI!');
@@ -761,13 +765,27 @@ create policy "Own creator media delete" on storage.objects
     }
 
     const url = `${cfg.url}/functions/v1/birdie-ai`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: baseHeaders(cfg, cfg.session.access_token),
-      body: JSON.stringify(payload || {})
-    });
-
-    const data = await parseJsonSafe(res);
+    // Always stop waiting eventually, a little after the function's own limit, so Send can never get stuck.
+    const waitMs = payload && payload.mode === 'draft_pack' ? AI_PACK_TIMEOUT_MS : AI_TIMEOUT_MS;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), waitMs);
+    let res;
+    let data;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: baseHeaders(cfg, cfg.session.access_token),
+        body: JSON.stringify(payload || {}),
+        signal: ctrl.signal
+      });
+      data = await parseJsonSafe(res);
+    } catch (err) {
+      if (ctrl.signal.aborted) throw new Error(AI_SLOW_MESSAGE);
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (ctrl.signal.aborted) throw new Error(AI_SLOW_MESSAGE);
     if (res.status === 404) {
       throw new Error('The birdie-ai function is not deployed in Supabase yet. Open Settings → Lark AI to finish the 2-minute setup!');
     }

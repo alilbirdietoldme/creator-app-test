@@ -291,3 +291,9 @@ body[data-screen='today'] .quick-row { top: 0; }
 
 /* Filming mode: Comment Scrubber disappears from every menu */
 body.is-filming [data-view='scrubber'], body.is-filming [data-go='scrubber'], body.is-filming [data-jump='scrubber'], body.is-filming #scrubberHost { display: none !important; }
+
+/* Lark's suggested changes in chat */
+.lark-moves { align-self: flex-start; width: 90%; background: var(--paper); border-radius: 14px; padding: 12px 14px; box-shadow: 0 1px 5px rgba(50, 28, 16, .2); font-size: .9rem; font-weight: 600; color: var(--color-brown-dark); }
+.lark-moves ul { margin: 0 0 10px; padding-left: 18px; }
+.lark-moves li + li { margin-top: 5px; }
+.lark-moves-foot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
