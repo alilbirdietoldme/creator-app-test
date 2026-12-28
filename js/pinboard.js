@@ -101,7 +101,7 @@
     for (let i = 0; i < pics.length; i += 1) {
       try {
         const id = S.uid('cork');
-        const big = await shrink(pics[i], 1500, 0.86);
+        const big = await shrink(pics[i], 2400, 0.86);
         const kind = type || (big.ratio > 1.25 ? 'poster' : 'photo');
         const w = kind === 'poster' ? 270 : 230;
         const more = { id, at: at ? { x: at.x + i * 40, y: at.y + i * 40 } : null };
@@ -170,6 +170,111 @@
     ui.selected = item.id;
     app().save();
     render(mount());
+  }
+
+  /* ---------- Look closer: one picture, full screen, with zoom ---------- */
+  async function lookCloser(item) {
+    let url = '';
+    try { url = await pictureUrl(item); } catch (_e) { url = ''; }
+    if (!url) { app().toast('That picture needs the internet and your cloud sign-in.', { warn: true }); return; }
+    const root = document.getElementById('modalRoot');
+    const cameFrom = item.id;
+    root.innerHTML = `
+      <div class="cork-look" role="dialog" aria-modal="true" aria-label="Look closer">
+        <div class="cork-look-bar">
+          <button type="button" class="btn btn-soft" data-look="out" aria-label="Zoom out">&minus;</button>
+          <button type="button" class="btn btn-soft" data-look="fit">Fit</button>
+          <button type="button" class="btn btn-soft" data-look="in" aria-label="Zoom in">+</button>
+          <button type="button" class="btn btn-primary" data-look="close">Close</button>
+        </div>
+        <div class="cork-look-view" id="corkLookView" tabindex="0"><img id="corkLookImg" alt="" draggable="false"></div>
+      </div>`;
+    const box = root.querySelector('.cork-look');
+    const view = document.getElementById('corkLookView');
+    const img = document.getElementById('corkLookImg');
+    img.alt = item.text || NAMES[item.type];
+    let zoom = 1;
+    const fitWidth = () => {
+      const ratio = img.naturalWidth ? img.naturalHeight / img.naturalWidth : 1;
+      return Math.max(60, Math.min(view.clientWidth - 24, (view.clientHeight - 24) / ratio));
+    };
+    // Keeps the spot under (cx, cy) still while the picture grows or shrinks.
+    const setZoom = (next, cx, cy) => {
+      const r = view.getBoundingClientRect();
+      const px = cx === undefined ? r.width / 2 : cx - r.left;
+      const py = cy === undefined ? r.height / 2 : cy - r.top;
+      const before = img.getBoundingClientRect();
+      const fx = (r.left + px - before.left) / (before.width || 1);
+      const fy = (r.top + py - before.top) / (before.height || 1);
+      zoom = clamp(next, 1, 6);
+      img.style.width = `${fitWidth() * zoom}px`;
+      const after = img.getBoundingClientRect();
+      view.scrollLeft += after.left + fx * after.width - (r.left + px);
+      view.scrollTop += after.top + fy * after.height - (r.top + py);
+    };
+    const refit = () => setZoom(zoom);
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+      if (e.key === '+' || e.key === '=') setZoom(zoom * 1.4);
+      if (e.key === '-') setZoom(zoom / 1.4);
+    };
+    const close = () => {
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', refit);
+      if (box.isConnected) root.innerHTML = '';
+      const back2 = document.querySelector(`.cork-piece[data-id="${cameFrom}"]`);
+      if (back2) back2.focus({ preventScroll: true });
+    };
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('resize', refit);
+    img.addEventListener('load', refit);
+    img.addEventListener('error', () => { urls.delete(item.storagePath); close(); app().toast('I could not open that picture. Try once more.', { warn: true }); });
+    img.src = url;
+    box.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-look]');
+      if (!b) return;
+      if (b.dataset.look === 'close') close();
+      if (b.dataset.look === 'in') setZoom(zoom * 1.4);
+      if (b.dataset.look === 'out') setZoom(zoom / 1.4);
+      if (b.dataset.look === 'fit') setZoom(1);
+    });
+    view.addEventListener('wheel', (e) => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); setZoom(zoom * Math.exp(-e.deltaY / 200), e.clientX, e.clientY); } }, { passive: false });
+    // One finger or the mouse drags the picture around, two fingers pinch, a double tap zooms.
+    const down = new Map();
+    let gap = 0;
+    let lastTap = 0;
+    let far = 0;
+    const spread = () => { const [a, b] = Array.from(down.values()); return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+    view.addEventListener('pointerdown', (e) => {
+      down.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      far = 0;
+      try { view.setPointerCapture(e.pointerId); } catch (_e) { /* fine */ }
+      if (down.size === 2) gap = spread().d;
+    });
+    view.addEventListener('pointermove', (e) => {
+      const p = down.get(e.pointerId);
+      if (!p) return;
+      const dx = e.clientX - p.x;
+      const dy = e.clientY - p.y;
+      far += Math.abs(dx) + Math.abs(dy);
+      down.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (down.size === 1) { view.scrollLeft -= dx; view.scrollTop -= dy; } else if (down.size === 2) {
+        const now = spread();
+        if (gap) setZoom((zoom * now.d) / gap, now.x, now.y);
+        gap = now.d;
+      }
+    });
+    const up = (e) => {
+      const had = down.size;
+      down.delete(e.pointerId);
+      gap = 0;
+      if (e.type !== 'pointerup' || had !== 1 || far > 12) return;
+      const t = Date.now();
+      if (t - lastTap < 320) { setZoom(zoom > 1.2 ? 1 : 2.6, e.clientX, e.clientY); lastTap = 0; } else lastTap = t;
+    };
+    view.addEventListener('pointerup', up);
+    view.addEventListener('pointercancel', up);
+    box.querySelector('[data-look="close"]').focus();
   }
 
   /* ---------- Drawing ---------- */
@@ -268,6 +373,7 @@
     } else if (item) {
       const words = item.type === 'note' ? 'Edit' : item.type === 'photo' ? 'Caption' : '';
       html = `<strong>${NAMES[item.type] || 'Note'}</strong>${ui.editing ? btn('done', 'Save words') : (words ? btn('edit', words) : '')}
+        ${item.type === 'photo' || item.type === 'poster' ? btn('look', 'Look closer') : ''}
         ${item.type === 'note' ? btn('color', 'Color') : ''}${btn('tilt', 'Tilt')}${btn('small', 'Smaller')}${btn('big', 'Bigger')}
         ${item.type === 'photo' ? btn('swap', 'Make it a poster') : item.type === 'poster' ? btn('swap', 'Make it a photo') : ''}
         ${btn('behind', 'Send behind')}${btn('down', 'Take down')}${btn('close', 'Done')}`;
@@ -357,6 +463,7 @@
     if (name === 'undo') { putBack(); return; }
     if (!item) return;
     if (name === 'down') { takeDown(item.id); return; }
+    if (name === 'look') { lookCloser(item); return; }
     if (name === 'edit') { ui.editing = item.id; render(mount()); return; }
     finishWords();
     if (name === 'close') ui.selected = null;
@@ -407,6 +514,7 @@
     stage.addEventListener('dblclick', (e) => {
       const p = e.target.closest('.cork-piece');
       const item = p && find(p.dataset.id);
+      if (item && item.type === 'poster') { lookCloser(item); return; }
       if (item && (item.type === 'note' || item.type === 'photo') && ui.editing !== item.id) { ui.selected = item.id; ui.editing = item.id; render(root); }
     });
     stage.addEventListener('keydown', (e) => {
@@ -491,7 +599,7 @@
   }
 
   document.addEventListener('paste', (e) => {
-    if (!showing() || document.querySelector('#modalRoot .modal-backdrop') || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) return;
+    if (!showing() || document.querySelector('#modalRoot > *') || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) return;
     const d = e.clipboardData;
     if (!d) return;
     if (d.files && d.files.length) { e.preventDefault(); addPictures(d.files); return; }
