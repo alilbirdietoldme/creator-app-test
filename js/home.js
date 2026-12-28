@@ -131,6 +131,19 @@
   const row = (art, title, sub, attrs, subCls) => `<button type="button" class="hub-row" ${attrs}>${pic(art, 58, 58, 'hub-thumb')}<span><b>${esc(title)}</b><em class="${subCls || ''}">${esc(sub)}</em></span></button>`;
   const linkBtn = (label, attrs) => `<button type="button" class="hub-link" ${attrs}>${esc(label)}</button>`;
 
+  /* ---------- Filming mode ----------
+     A switch for this device only. Hides Comment Scrubber, mail, Drive and links to private Google pages. */
+  const FILMING_KEY = 'birdie_filming';
+  const isFilming = () => { try { return localStorage.getItem(FILMING_KEY) === '1'; } catch (_e) { return false; } };
+  const isPrivateLink = (r) => /^https?:\/\/([\w-]+\.)*google\.com\//i.test(safeUrl(r && r.url));
+  const onCamera = (list) => (isFilming() ? list.filter((r) => !isPrivateLink(r)) : list);
+  function applyFilming() { document.body.classList.toggle('is-filming', isFilming()); }
+  function setFilming(on) {
+    try { localStorage.setItem(FILMING_KEY, on ? '1' : '0'); } catch (_e) { /* storage blocked */ }
+    applyFilming();
+    app().switchView('today');
+  }
+
   /* ---------- Mail and Drive feeds ----------
      Shown only once a feed has been saved on this device. Kept out of the synced app data on purpose.
      localStorage.birdie_feeds_v1 = JSON.stringify({
@@ -159,7 +172,7 @@
   }
   function feedsHTML() {
     const d = readFeeds();
-    if (!d) return '';
+    if (!d || isFilming()) return '';
     const hideBtn = linkBtn(d.hidden ? 'Show' : 'Hide', `data-feeds-hide aria-label="${d.hidden ? 'Show' : 'Hide'} mail and Drive"`);
     const item = (url, inner, cls) => `<a class="hub-feed-item ${cls}" href="${esc(safeUrl(url) || 'https://mail.google.com/')}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
     const body = (list, empty, make) => `<div class="hub-feed-top"><span>${d.hidden ? 'Hidden, so you can film' : `Checked ${esc(ago(d.updatedAt))}`}</span>${hideBtn}</div>`
@@ -225,7 +238,7 @@
       <div class="hub-chips hub-lot-btns">${canTalk() ? `<button type="button" class="hub-btn hub-btn-deep" id="hubTalkBtn">${pic('miccut', 30, 40)}<span>Say an idea</span></button>` : ''}<button type="button" class="hub-btn" id="hubTypeBtn">${pic('typewriter', 48, 40)}<span>Type it</span></button>${ideas.length > 2 ? linkBtn(`See all ${ideas.length}`, 'data-go="ideas"') : ''}</div>`;
 
     const saved = (state.resources || []).filter((r) => r.pinned);
-    const shown = (state.resources || []).length ? saved : STARTER_RESOURCES.filter((r) => r.pinned);
+    const shown = onCamera((state.resources || []).length ? saved : STARTER_RESOURCES.filter((r) => r.pinned));
     const resBody = `<div class="hub-chips">${shown.slice(0, 8).map((r) => `<a class="hub-btn" href="${esc(safeUrl(r.url))}" target="_blank" rel="noopener noreferrer">${esc(r.name)}</a>`).join('')}${linkBtn('See all', 'data-go="resources"')}</div>`;
 
     const tasks = (state.todayTasks || []).slice(0, 3);
@@ -257,7 +270,7 @@
         <div class="hub-grid">
           ${tile('hubLot', 'must', 'Parking lot', lotBody)}
           ${tile('hubResources', 'blue', 'Resources', resBody, bloom('b6'))}
-          ${tile('hubTools', 'ging', 'Tools', `<div class="hub-chips"><button type="button" class="hub-btn" id="editVideoTodayBtn">Edit a video</button><button type="button" class="hub-btn" data-go="broll">B-roll</button><button type="button" class="hub-btn" data-go="scrubber">Comment scrubber</button><button type="button" class="hub-btn" data-go="focus">Focus mode</button></div>`, pic('bird2', 104, 89, 'hub-bird'))}
+          ${tile('hubTools', 'ging', 'Tools', `<div class="hub-chips"><button type="button" class="hub-btn" id="editVideoTodayBtn">Edit a video</button><button type="button" class="hub-btn" data-go="broll">B-roll</button><button type="button" class="hub-btn" data-go="scrubber">Comment scrubber</button><button type="button" class="hub-btn" data-go="focus">Focus mode</button><button type="button" class="hub-btn${isFilming() ? ' hub-btn-deep' : ''}" id="hubFilmBtn" aria-pressed="${isFilming()}">${isFilming() ? 'Done filming' : 'Filming mode'}</button></div>`, pic('bird2', 104, 89, 'hub-bird'))}
         </div>
         <div class="hub-grid hub-grid-two">
           ${tile('hubTop3', 'blue', 'Top 3', `${hub.editTasks || !tasks.length ? `
@@ -292,6 +305,7 @@
     const each = (sel, fn) => mount.querySelectorAll(sel).forEach((el) => el.addEventListener('click', () => fn(el)));
 
     each('[data-go]', (el) => app().switchView(el.dataset.go));
+    on('hubFilmBtn', () => setFilming(!isFilming()));
     each('[data-feeds-hide]', () => {
       const hidden = localStorage.getItem(FEEDS_HIDDEN_KEY) === '1';
       try { localStorage.setItem(FEEDS_HIDDEN_KEY, hidden ? '0' : '1'); } catch (_e) { /* storage full or blocked */ }
@@ -416,7 +430,7 @@
           ${!list.length ? `<div class="hub-chips"><button type="button" class="hub-btn" id="resStarter">Start me off with ${STARTER_RESOURCES.length} common ones</button></div>` : ''}
         </div></section>
         <div class="hub-grid">
-          ${RESOURCE_GROUPS.map((g, i) => ({ g, items: list.filter((r) => (r.group || 'My stuff') === g), fab: ['blue', 'ging', 'must', 'paper', 'blue'][i] })).filter((x) => x.items.length).map((x) => tile(`res-${x.g.replace(/\s/g, '')}`, x.fab, x.g, x.items.map((r) => `
+          ${RESOURCE_GROUPS.map((g, i) => ({ g, items: onCamera(list).filter((r) => (r.group || 'My stuff') === g), fab: ['blue', 'ging', 'must', 'paper', 'blue'][i] })).filter((x) => x.items.length).map((x) => tile(`res-${x.g.replace(/\s/g, '')}`, x.fab, x.g, x.items.map((r) => `
             <div class="hub-res"><a href="${esc(safeUrl(r.url))}" target="_blank" rel="noopener noreferrer">${esc(r.name)}</a><div>
               <button type="button" class="hub-link" data-pin="${esc(r.id)}" aria-pressed="${r.pinned ? 'true' : 'false'}" aria-label="${r.pinned ? 'Unpin' : 'Pin'} ${esc(r.name)}">${r.pinned ? 'Unpin' : 'Pin'}</button>
               <button type="button" class="hub-link" data-edit="${esc(r.id)}" aria-label="Edit ${esc(r.name)}">Edit</button>
@@ -483,7 +497,7 @@
     const row = document.getElementById('quickRow');
     if (!row) return;
     const saved = app().state.resources || [];
-    const list = (saved.length ? saved : STARTER_RESOURCES).filter((r) => r.pinned && safeUrl(r.url));
+    const list = onCamera(saved.length ? saved : STARTER_RESOURCES).filter((r) => r.pinned && safeUrl(r.url));
     const at = (r) => { const i = RESOURCE_GROUPS.indexOf(r.group); return i < 0 ? 99 : i; };
     const html = `<button type="button" class="quick-lark" id="quickLarkBtn">${pic('larkyay', 30, 32)}<span>Ask Lark</span></button>`
       + list.slice().sort((a, b) => at(a) - at(b)).map((r) => `<a href="${esc(safeUrl(r.url))}" target="_blank" rel="noopener noreferrer">${esc(r.name)}</a>`).join('');
@@ -493,5 +507,5 @@
     document.getElementById('quickLarkBtn').addEventListener('click', () => app().openBirdieChat());
   }
 
-  window.HomeHub = { render, renderQuickRow, renderResources, getFacts, getStartQueue, parseResourceLines, safeUrl, artFor, canTalk, listenInto, RESOURCE_GROUPS };
+  window.HomeHub = { render, renderQuickRow, isFilming, applyFilming, setFilming, renderResources, getFacts, getStartQueue, parseResourceLines, safeUrl, artFor, canTalk, listenInto, RESOURCE_GROUPS };
 })(window, document);
