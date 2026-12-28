@@ -108,16 +108,34 @@ async function callGemini(prompt: string, expectJson: boolean): Promise<string> 
     },
   };
 
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-goog-api-key": geminiKey,
-    },
-    body: JSON.stringify(body),
-  });
+  // Never wait forever: 25 seconds for a quick reply, 60 for a whole Posting Pack.
+  const limitMs = expectJson ? 60000 : 25000;
+  const slowMsg = "Lark is taking too long to think right now. Try again in a minute!";
+  const signal = AbortSignal.timeout(limitMs);
+  let res: Response;
+  let data: any;
+  try {
+    res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": geminiKey,
+      },
+      body: JSON.stringify(body),
+      signal,
+    });
+    data = await res.json().catch((err) => {
+      if (signal.aborted) throw err;
+      return {};
+    });
+  } catch (err) {
+    if (signal.aborted) {
+      console.error("Gemini timed out", { model, limitMs });
+      throw new Error(slowMsg);
+    }
+    throw err;
+  }
 
-  const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const errMsg = data?.error?.message || `Gemini API error (${res.status})`;
     throw new Error(errMsg);
