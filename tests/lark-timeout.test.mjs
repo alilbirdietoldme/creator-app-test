@@ -59,19 +59,19 @@ function loadSync(fetchImpl) {
 
 async function callFunction(gemini, payload = { mode: 'chat', prompt: 'hi' }) {
   const secrets = { GEMINI_API_KEY: 'fake', SUPABASE_URL: 'https://db.example.test', ALLOWED_USER_ID: 'u1' };
-  const fetchImpl = (url, o) => (String(url).startsWith('https://db.example.test') ? Promise.resolve({ ok: true, json: async () => ({ id: 'u1' }) }) : gemini(url, o));
+  const models = []; const asked = [];
+  const fetchImpl = (url, o) => (String(url).startsWith('https://db.example.test') ? Promise.resolve({ ok: true, json: async () => ({ id: 'u1' }) }) : (models.push(String(url).match(/models\/([^:]+)/)[1]), gemini(url, o)));
   let handler;
-  let asked = 0;
   const ctx = {
     console: { ...console, error() {} }, Response, Request, URL, JSON, encodeURIComponent,
     Deno: { env: { get: (k) => secrets[k] }, serve: (h) => { handler = h; } },
-    AbortSignal: { timeout: (ms) => { asked = ms; return AbortSignal.timeout(20); } },
+    AbortSignal: { timeout: (ms) => { asked.push(ms); return AbortSignal.timeout(20); } },
     fetch: fetchImpl
   };
   vm.createContext(ctx);
   vm.runInContext(stripTypeScriptTypes(fnSrc), ctx);
   const res = await handler(new Request('https://example.test', { method: 'POST', headers: { authorization: 'Bearer fake' }, body: JSON.stringify(payload) }));
-  return { status: res.status, body: await res.json(), asked };
+  return { status: res.status, body: await res.json(), asked, models };
 }
 
 {
@@ -79,8 +79,8 @@ async function callFunction(gemini, payload = { mode: 'chat', prompt: 'hi' }) {
   const r = await callFunction(hang);
   assert.equal(r.status, 500);
   assert.match(r.body.error, SLOW);
-  assert.equal(r.asked, 25000);
-  assert.equal((await callFunction(hang, { mode: 'draft_pack' })).asked, 60000);
+  assert.equal(r.asked.reduce((a, b) => a + b), 25000);
+  assert.equal((await callFunction(hang, { mode: 'draft_pack' })).asked.reduce((a, b) => a + b), 60000);
   const stuckBody = await callFunction(async (_u, o) => ({ ok: true, status: 200, json: () => hang('', o) }));
   assert.match(stuckBody.body.error, SLOW, 'Also covers a reply that starts and then stalls');
   clearInterval(keepAlive);
@@ -93,4 +93,43 @@ async function callFunction(gemini, payload = { mode: 'chat', prompt: 'hi' }) {
   assert.match(fnSrc, /You are Lark/);
   console.log('PASS 5: the function still replies normally');
 }
-console.log('\nALL 5 LARK TIMEOUT TESTS PASSED!');
+const say = (text) => ({ ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text }] } }] }) });
+{
+  let n = 0;
+  const busy = { ok: false, status: 503, json: async () => ({ error: { message: 'This model is currently experiencing high demand.' } }) };
+  const r = await callFunction(async () => (++n === 1 ? busy : say('Backup bird!')));
+  assert.equal(r.body.reply, 'Backup bird!');
+  assert.deepEqual(r.models, ['gemini-3.8-flash', 'gemini-3.6-flash'], 'A busy model hands over to the next');
+  const all = await callFunction(async () => busy);
+  assert.equal(all.models.length, 3);
+  assert.match(all.body.error, /swamped/);
+  const bad = await callFunction(async () => ({ ok: false, status: 400, json: async () => ({ error: { message: 'API key not valid' } }) }));
+  assert.equal(bad.models.length, 1, 'A real setup problem is shown, not retried');
+  assert.match(bad.body.error, /API key/);
+  console.log('PASS 6: busy models fall back');
+}
+{
+  const week = { today: '2026-12-28', dayName: 'Monday', ideas: [], posts: [{ id: 'a', title: 'Snacks', date: '2026-12-29', status: 'Ready' }, { id: 'b', title: 'Old', date: '2026-12-20', status: 'Posted' }] };
+  const acts = [{ type: 'move_post', postId: 'a', date: '2027-01-01' }, { type: 'move_post', postId: 'b', date: '2027-01-01' }, { type: 'move_post', postId: 'zzz', date: '2027-01-01' }, { type: 'delete_post', postId: 'a' }, { type: 'move_post', postId: 'a', date: 'Friday' }];
+  const r = await callFunction(async () => say(JSON.stringify({ reply: 'Want me to move it?', actions: acts })), { mode: 'chat', prompt: 'move snacks to friday', week });
+  assert.equal(r.body.reply, 'Want me to move it?');
+  assert.deepEqual(r.body.actions, [acts[0]], 'Only real, allowed moves get through');
+  console.log('PASS 7: the function only passes on safe moves');
+}
+{
+  const w = {}; w.window = w; vm.createContext(w);
+  vm.runInContext(fs.readFileSync(path.join(REPO, 'js/lark-moves.js'), 'utf8'), w);
+  const st = { settings: {}, ideas: [], posts: [{ id: 'a', title: 'Snacks', date: '2026-12-29', status: 'Ready', script: 'SECRET', notes: 'SECRET', postedLink: 'SECRET' }, { id: 'b', title: 'Old', date: '2026-12-27', status: 'Posted' }], collabs: [{ brand: 'SECRET' }] };
+  const wk = w.LarkMoves.buildWeek(st, new Date(2026, 11, 28));
+  assert.ok(!JSON.stringify(wk).includes('SECRET'), 'Only titles, dates and statuses are shared');
+  assert.equal(wk.today, '2026-12-28');
+  const mv = w.LarkMoves.checkMoves(st, [{ type: 'move_post', postId: 'a', date: '2027-01-01' }, { type: 'move_post', postId: 'b', date: '2027-01-01' }, { type: 'move_post', postId: 'a', date: '2027-02-31' }, { type: 'add_post', title: 'New', date: '2027-01-02' }, { type: 'park_idea', title: 'Hats' }]);
+  assert.deepEqual([...mv].map((m) => m.type), ['move_post', 'add_post', 'park_idea']);
+  const before = JSON.stringify([st.posts, st.ideas]); let n = 0;
+  const undo = w.LarkMoves.applyMoves(st, mv, (p) => `${p}${++n}`);
+  assert.equal(st.posts[0].date, '2027-01-01'); assert.equal(st.posts.length, 3); assert.equal(st.ideas.length, 1);
+  undo();
+  assert.equal(JSON.stringify([st.posts, st.ideas]), before, 'Undo puts everything back');
+  console.log('PASS 8: moves apply and undo cleanly');
+}
+console.log('\nALL 8 LARK TESTS PASSED!');

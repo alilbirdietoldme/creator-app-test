@@ -3376,7 +3376,7 @@
             </div>
             <div class="birdie-chat-log" id="birdieChatLog"></div>
             <form id="birdieChatForm" style="display:flex;gap:8px;flex-wrap:wrap;">
-              <input type="text" id="birdieChatInput" class="input" placeholder="Ask for 3 hooks, video ideas, or a pep talk..." style="flex:1;min-width:180px;" required />
+              <input type="text" id="birdieChatInput" class="input" placeholder="Ask for hooks, or say move my Tuesday post..." style="flex:1;min-width:180px;" required />
               <button type="submit" class="btn btn-primary btn-sm" id="birdieChatSendBtn">Send</button>
             </form>
           </div>
@@ -3385,9 +3385,36 @@
     `;
 
     const logEl = document.getElementById('birdieChatLog');
+    const buildLarkMovesHTML = (m, i) => {
+      if (!m.moves || !m.moves.length) return '';
+      const list = `<ul>${m.moves.map((x) => `<li>${S.escapeHTML(x.text)}</li>`).join('')}</ul>`;
+      const foot = m.moveState === 'done'
+        ? `<strong>Done!</strong> <button type="button" class="btn btn-soft btn-sm" data-lark-undo="${i}">Undo</button>`
+        : m.moveState === 'undone' ? '<strong>Put back the way it was.</strong>'
+          : m.moveState === 'no' ? '<strong>Okay, left alone.</strong>'
+            : `<button type="button" class="btn btn-primary btn-sm" data-lark-do="${i}">Do it</button> <button type="button" class="btn btn-soft btn-sm" data-lark-no="${i}">Never mind</button>`;
+      return `<div class="lark-moves">${list}<div class="lark-moves-foot">${foot}</div></div>`;
+    };
+    logEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-lark-do],[data-lark-no],[data-lark-undo]');
+      if (!btn) return;
+      const d = btn.dataset;
+      const m = history[Number(d.larkDo || d.larkNo || d.larkUndo)];
+      if (!m) return;
+      if (d.larkDo) {
+        // Check again: something may have changed since she suggested it.
+        m.moves = window.LarkMoves.checkMoves(appState, m.moves);
+        if (!m.moves.length) { m.moveState = 'no'; renderLog(); return showToast('That already changed, so there was nothing to move.'); }
+        m.undo = window.LarkMoves.applyMoves(appState, m.moves, S.uid);
+        m.moveState = 'done';
+      } else if (d.larkUndo) { m.undo(); m.moveState = 'undone'; } else { m.moveState = 'no'; renderLog(); return; }
+      S.saveState(appState);
+      renderAll();
+      renderLog();
+    });
     const renderLog = () => {
       logEl.innerHTML = history
-        .map((m) => `<div class="birdie-msg ${m.role === 'user' ? 'is-user' : 'is-birdie'}">${S.escapeHTML(m.text)}</div>`)
+        .map((m, i) => `<div class="birdie-msg ${m.role === 'user' ? 'is-user' : 'is-birdie'}">${S.escapeHTML(m.text)}</div>${buildLarkMovesHTML(m, i)}`)
         .join('');
       logEl.scrollTop = logEl.scrollHeight;
     };
@@ -3421,8 +3448,9 @@
       sendBtn.disabled = true;
       sendBtn.textContent = '...';
       try {
-        const res = await B.Brain.chat(msg, appState.settings.brandName, appState.settings.pillars);
-        history.push({ role: 'birdie', text: (res && res.reply) || B.Brain.getMessage('today_ready') });
+        const talk = history.slice(1, -1).slice(-8).map((m) => ({ role: m.role, text: m.text + (m.moveState === 'done' ? ' (They tapped Do it.)' : m.moveState ? ' (They did not keep that change.)' : '') }));
+        const res = await B.Brain.chat(msg, appState.settings.brandName, appState.settings.pillars, { week: window.LarkMoves.buildWeek(appState), history: talk });
+        history.push({ role: 'birdie', text: (res && res.reply) || B.Brain.getMessage('today_ready'), moves: window.LarkMoves.checkMoves(appState, res && res.actions) });
       } catch (err) {
         history.push({ role: 'birdie', text: `Oops, hit a little snag: ${err.message}` });
       } finally {
