@@ -325,6 +325,16 @@
     base.checklistDone = planning.checklistDone;
     base.postingPackRaw = planning.postingPackRaw;
 
+    // Posted wins: once Ana marks a post Posted in the app, a Sheet import
+    // must never flip it back (e.g. to Ready) or erase her live link with a
+    // blank Sheet cell. A non-blank Sheet link is still allowed through.
+    if (existing && normVal(existing.status) === 'Posted') {
+      base.status = 'Posted';
+      if (!normVal(planning.postedLink) && normVal(existing.postedLink)) {
+        base.postedLink = existing.postedLink;
+      }
+    }
+
     // Only populate extracted Posting Pack fields when present in the Sheet's Posting pack,
     // so blank Sheet cells never erase drafts written inside the app.
     const packKeys = [

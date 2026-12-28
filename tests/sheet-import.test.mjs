@@ -627,7 +627,71 @@ function runTests() {
     console.log('PASS 13: applyImportPlan({ newOnly: true }) appends only new rows, leaves changed/missing/deleted untouched, and prevents duplicates');
   }
 
-  console.log('\nALL 13 SHEET IMPORT TESTS PASSED!');
+  // TEST 14: Posted wins — manual import never flips Posted back to Ready or erases the live link
+  {
+    const { S, SI } = createHarness();
+    const state = S.loadState();
+    const row = (id, status, link) => ({
+      rowNumber: 2,
+      cells: [id, '2026-12-28', 'Cozy slippers pin', 'Pinterest', 'Pin', '', 'Hook', 'Notes', status, 'Robin', 'Ana', link, '', '', 'Regular', '', '', '', '']
+    });
+    state.posts.push({
+      id: 'p48', sheetId: 'p48', isSample: false, date: '2026-12-28', title: 'Cozy slippers pin',
+      platform: 'Pinterest', platformRaw: 'Pinterest', format: 'Pin', hook: 'Hook', notes: 'Notes',
+      status: 'Posted', postedLink: 'https://example.test/pin/demo48', scriptBy: 'Robin', editBy: 'Ana',
+      postTypeId: 'regular', postTypeLabel: 'Regular', editBrief: { updatedAt: '2026-12-27T10:00:00.000Z', notes: 'keep me' }
+    });
+    state.posts.push({
+      id: 'p49', sheetId: 'p49', isSample: false, date: '2026-12-28', title: 'Old title',
+      platform: 'Pinterest', status: 'Posted', postedLink: 'https://example.test/pin/demo49'
+    });
+    state.posts.push({ id: 'p50', sheetId: 'p50', isSample: false, date: '2026-12-28', title: 'Cozy slippers pin', status: 'Draft' });
+    S.saveState(state, { skipSync: true });
+
+    const payload = {
+      headers: SAMPLE_HEADERS,
+      rows: [
+        row('p48', 'Ready', ''), // Sheet is behind: still Ready, no link
+        { ...row('p49', 'Ready', ''), rowNumber: 3, cells: row('p49', 'Ready', '').cells.map((c, i) => (i === 2 ? 'New Sheet title' : c)) },
+        { ...row('p50', 'Ready', ''), rowNumber: 4 }
+      ]
+    };
+
+    const plan = SI.planImport(state, payload);
+    assert.equal(plan.changedItems.some((i) => i.id === 'p48'), false, 'Posted post with an older Sheet status must not be listed as changed');
+    const p49Item = plan.changedItems.find((i) => i.id === 'p49');
+    assert.ok(p49Item, 'p49 still gets its other Sheet updates');
+    assert.equal(p49Item.changedFields.includes('Status'), false, 'Status must not be offered for a Posted post');
+    assert.equal(p49Item.changedFields.includes('Posted link'), false, 'Blank Sheet link must not be offered over a live link');
+
+    const res = SI.applyImportPlan(state, plan, { skipSync: true });
+    assert.equal(res.ok, true);
+    const p48 = state.posts.find((p) => p.id === 'p48');
+    const p49 = state.posts.find((p) => p.id === 'p49');
+    const p50 = state.posts.find((p) => p.id === 'p50');
+    assert.equal(p48.status, 'Posted', 'p48 must stay Posted');
+    assert.equal(p48.postedLink, 'https://example.test/pin/demo48', 'p48 live link must survive');
+    assert.equal(p48.editBrief.notes, 'keep me');
+    assert.equal(p49.status, 'Posted', 'p49 must stay Posted');
+    assert.equal(p49.postedLink, 'https://example.test/pin/demo49', 'p49 live link must survive');
+    assert.equal(p49.title, 'New Sheet title', 'Other Sheet planning updates still apply');
+    assert.equal(p50.status, 'Ready', 'Non-posted posts still take the Sheet status');
+
+    // Re-import is a no-op (nothing flips on the second pass either).
+    const plan2 = SI.planImport(state, payload);
+    assert.equal(plan2.changedItems.length, 0, 'Second import must find nothing to change');
+
+    // A real, non-blank Sheet link is still allowed through on a Posted post.
+    const plan3 = SI.planImport(state, { headers: SAMPLE_HEADERS, rows: [row('p48', 'Ready', 'https://example.test/pin/demo48-new'), { ...row('p49', 'Ready', ''), rowNumber: 3, cells: row('p49', 'Ready', '').cells.map((c, i) => (i === 2 ? 'New Sheet title' : c)) }, { ...row('p50', 'Ready', ''), rowNumber: 4 }] });
+    SI.applyImportPlan(state, plan3, { skipSync: true });
+    const p48b = state.posts.find((p) => p.id === 'p48');
+    assert.equal(p48b.status, 'Posted');
+    assert.equal(p48b.postedLink, 'https://example.test/pin/demo48-new');
+    console.log('PASS 14: Posted wins — import keeps Posted status and live link; other Sheet updates still apply');
+  }
+
+  console.log('\nALL 14 SHEET IMPORT TESTS PASSED!');
+
 }
 
 runTests();
