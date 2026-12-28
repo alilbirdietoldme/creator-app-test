@@ -81,3 +81,11 @@ textarea.cork-words { display: block; width: 100%; min-height: 90px; border: 0; 
   .cork-view { margin-bottom: 76px; }
 }
 @media (prefers-reduced-motion: no-preference) { .cork-piece.is-moving { transition: none; } }
+
+/* Look closer */
+.cork-look { position: fixed; inset: 0; z-index: 1200; display: flex; flex-direction: column; background: #3B2A24; }
+.cork-look-bar { display: flex; gap: 8px; justify-content: center; padding: 10px 12px; background: var(--paper); box-shadow: 0 3px 10px rgba(0, 0, 0, .35); }
+.cork-look-bar .btn { min-height: 44px; min-width: 52px; }
+.cork-look-view { flex: 1; min-height: 0; overflow: auto; display: flex; touch-action: none; cursor: grab; outline: none; overscroll-behavior: contain; }
+.cork-look-view:active { cursor: grabbing; }
+.cork-look-view img { display: block; flex: none; margin: auto; height: auto; user-select: none; -webkit-user-select: none; }
