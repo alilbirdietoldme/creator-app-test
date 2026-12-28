@@ -291,7 +291,7 @@ async function runTests() {
     laptop.Sample.seedPhase2IfNeeded(laptopState);
     laptop.S.clearSampleData(laptopState);
     laptopState.posts.push({ id: 'p_real', title: 'Real Birdie Post' });
-    laptopState.settings.brandName = 'A Little Birdie Told Me';
+    laptopState.settings.brandName = 'A Lil Birdie Told Me';
     laptop.S.saveState(laptopState, { skipSync: true });
     await laptop.CS.syncNow(laptopState);
 
@@ -305,7 +305,7 @@ async function runTests() {
     assert.equal(res.ok, true);
     assert.equal(phoneState.posts.length, 1);
     assert.equal(phoneState.posts[0].id, 'p_real');
-    assert.equal(phoneState.settings.brandName, 'A Little Birdie Told Me');
+    assert.equal(phoneState.settings.brandName, 'A Lil Birdie Told Me');
     console.log('PASS 5: Brand-new device sample seed does not overwrite or pollute real cloud data');
   }
 
