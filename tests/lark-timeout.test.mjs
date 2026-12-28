@@ -99,13 +99,14 @@ const say = (text) => ({ ok: true, status: 200, json: async () => ({ candidates:
   const busy = { ok: false, status: 503, json: async () => ({ error: { message: 'This model is currently experiencing high demand.' } }) };
   const r = await callFunction(async () => (++n === 1 ? busy : say('Backup bird!')));
   assert.equal(r.body.reply, 'Backup bird!');
-  assert.deepEqual(r.models, ['gemini-3.8-flash', 'gemini-3.6-flash'], 'A busy model hands over to the next');
+  assert.deepEqual(r.models, ['gemini-3.5-flash-lite', 'gemini-3.8-flash'], 'A busy model hands over to the next');
   const all = await callFunction(async () => busy);
   assert.equal(all.models.length, 3);
   assert.match(all.body.error, /swamped/);
   const bad = await callFunction(async () => ({ ok: false, status: 400, json: async () => ({ error: { message: 'API key not valid' } }) }));
   assert.equal(bad.models.length, 1, 'A real setup problem is shown, not retried');
   assert.match(bad.body.error, /API key/);
+  assert.equal((await callFunction(async () => busy, { mode: 'draft_pack' })).models[0], 'gemini-3.8-flash', 'Posting Packs start with the strongest model');
   console.log('PASS 6: busy models fall back');
 }
 {

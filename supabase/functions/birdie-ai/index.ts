@@ -87,7 +87,8 @@ async function verifyUser(req: Request): Promise<{ ok: boolean; status?: number;
 const SLOW_MSG = "Lark is taking too long to think right now. Try again in a minute!";
 const BUSY_MSG = "Google's AI is swamped right now, so Lark couldn't get through. Try again in a minute!";
 // If the first model is busy, Lark tries the next one down the line.
-const BACKUP_MODELS = ["gemini-3.6-flash", "gemini-3.5-flash-lite"];
+const FAST_MODEL = "gemini-3.5-flash-lite";
+const BACKUP_MODELS = ["gemini-3.6-flash", FAST_MODEL];
 const BUSY_CODES = [404, 408, 429, 500, 502, 503, 504];
 
 let lastModel = "";
@@ -118,13 +119,15 @@ async function askModel(model: string, geminiKey: string, body: unknown, limitMs
   }
 }
 
-async function callGemini(prompt: string, expectJson: boolean, limits?: number[]): Promise<string> {
+async function callGemini(prompt: string, expectJson: boolean, quick = false): Promise<string> {
   const geminiKey = Deno.env.get("GEMINI_API_KEY");
   if (!geminiKey) {
     throw new Error("Missing GEMINI_API_KEY secret in Supabase Edge Functions -> Secrets.");
   }
   const first = Deno.env.get("GEMINI_MODEL") || "gemini-3.8-flash";
-  const models = [first, ...BACKUP_MODELS.filter((m) => m !== first)];
+  // Chatting should feel quick, so the small fast model goes first. Big writing jobs start with the strongest.
+  const order = quick ? [FAST_MODEL, first, ...BACKUP_MODELS] : [first, ...BACKUP_MODELS];
+  const models = order.filter((m, i) => order.indexOf(m) === i).slice(0, 3);
   const body = {
     system_instruction: { parts: [{ text: BIRDIE_PERSONA }] },
     contents: [{ role: "user", parts: [{ text: prompt }] }],
@@ -134,7 +137,7 @@ async function callGemini(prompt: string, expectJson: boolean, limits?: number[]
     },
   };
   // Never wait forever: about 25 seconds in all for a chat, 60 for a whole Posting Pack.
-  const waits = limits || (expectJson ? [28000, 18000, 14000] : [11000, 8000, 6000]);
+  const waits = quick ? [10000, 9000, 6000] : (expectJson ? [28000, 18000, 14000] : [11000, 8000, 6000]);
   let slow = false;
   for (let i = 0; i < models.length; i++) {
     const out: any = await askModel(models[i], geminiKey, body, waits[i] || 6000);
@@ -314,7 +317,7 @@ Do NOT invent fake URLs, prices, or statistics.`;
 
     // Chat that can see the week and suggest moves (newer app versions send "week")
     if (mode === "chat" && payload.week) {
-      const raw = await callGemini(weekPrompt(payload, brandName, userPrompt || "Hi Lark!"), true, [12000, 8000, 6000]);
+      const raw = await callGemini(weekPrompt(payload, brandName, userPrompt || "Hi Lark!"), true, true);
       let parsed: any = {};
       try {
         parsed = JSON.parse(stripJsonFences(raw));
@@ -331,7 +334,7 @@ Do NOT invent fake URLs, prices, or statistics.`;
 Context: Creator brand "${brandName}". Current pillar options: ${(payload.pillars || []).join(", ") || "general creator topics"}.
 Reply warmly in 2–5 short sentences (easy to scan!). No guilt or hustle-culture lecturing.`;
 
-    const reply = await callGemini(prompt, false);
+    const reply = await callGemini(prompt, false, true);
     return jsonResp({ reply: reply.trim() });
   } catch (err) {
     return jsonResp({ error: err instanceof Error ? err.message : "Something went wrong with Lark AI." }, 500);
