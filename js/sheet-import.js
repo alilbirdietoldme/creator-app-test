@@ -158,6 +158,46 @@
    * Parses markdown `## Section` blocks inside the Sheet's Posting pack column
    * without stripping disclosures or inventing text.
    */
+  // Which app field a Posting pack heading fills ('' = no matching field).
+  function packHeadingField(heading) {
+    const h = String(heading || '').trim().toLowerCase();
+    if (h === 'caption' || h === 'tiktok caption' || /^caption\s*\(/.test(h)) return 'caption';
+    if (h === 'on-screen hook' || h === 'on-screen text' || h === 'cover text') return 'onScreenText';
+    if (h === 'first comment' || h === 'pinned comment') return 'pinnedComment';
+    if (/^seo keywords\b/.test(h) || h === 'pinterest tag topics') return 'seoKeywords';
+    if (h === 'alt text' || h === 'pinterest alt text') return 'altText';
+    if (h === 'facebook post') return 'facebookPost';
+    if (h === 'pinterest title') return 'pinterestTitle';
+    if (h === 'pinterest description') return 'pinterestDescription';
+    if (h === 'youtube title') return 'youtubeTitle';
+    if (h === 'youtube description') return 'youtubeDescription';
+    return '';
+  }
+
+  // Splits a Posting pack into its parts, in order, so each one can be copied
+  // on its own. The heading is never part of the body.
+  function listPostingPackSections(rawPack) {
+    const text = String(rawPack || '').replace(/\r\n/g, '\n').trim();
+    if (!text) return [];
+    const out = [];
+    let cur = { heading: 'Notes', lines: [] };
+    const flush = () => {
+      const body = cur.lines.join('\n').trim();
+      if (body) out.push({ heading: cur.heading, body, field: packHeadingField(cur.heading) });
+    };
+    text.split('\n').forEach((line) => {
+      const m = line.match(/^##\s+(.+?)\s*$/);
+      if (m) {
+        flush();
+        cur = { heading: m[1].trim(), lines: [] };
+      } else {
+        cur.lines.push(line);
+      }
+    });
+    flush();
+    return out;
+  }
+
   function parsePostingPackSections(rawPack) {
     const text = String(rawPack || '').replace(/\r\n/g, '\n').trim();
     if (!text) return {};
@@ -202,7 +242,7 @@
     const caption = pick(['caption', 'tiktok caption']) || pickMatching(/^caption\s*\(/);
     const onScreenText = pick(['on-screen hook', 'on-screen text', 'cover text']);
     const pinnedComment = pick(['first comment', 'pinned comment']);
-    const seoKeywords = pick(['seo keywords', 'pinterest tag topics']);
+    const seoKeywords = pick(['seo keywords']) || pickMatching(/^seo keywords\b/) || pick(['pinterest tag topics']);
     const altText = pick(['alt text', 'pinterest alt text']);
     const facebookPost = pick(['facebook post']);
     const pinterestTitle = pick(['pinterest title']);
@@ -741,6 +781,7 @@
   window.SheetImport = {
     EXPECTED_HEADERS,
     parsePostingPackSections,
+    listPostingPackSections,
     planImport,
     applyImportPlan
   };
