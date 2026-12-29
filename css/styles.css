@@ -1622,6 +1622,43 @@ a {
   gap: 8px;
 }
 
+/* Copy buttons in the posting pack: easy to spot, easy to tap */
+.pack-copy-btn {
+  min-height: 40px;
+  min-width: 84px;
+}
+
+.pack-section {
+  background: var(--color-cream);
+  border: 1.5px solid var(--color-tan);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pack-section .pack-field-head {
+  flex-wrap: nowrap;
+}
+
+.pack-section-title {
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: var(--color-brown-dark);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pack-section-body {
+  font-size: 0.84rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 160px;
+  overflow: auto;
+}
+
 .counter-pill {
   font-size: 0.74rem;
   font-weight: 800;

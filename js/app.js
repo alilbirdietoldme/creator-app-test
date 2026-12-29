@@ -169,8 +169,11 @@
   function showToast(message, opts) {
     const stack = document.getElementById('toastStack');
     if (!stack) return;
+    // Copying several parts in a row: swap the last "Copied" bubble, don't pile up
+    // over the next Copy button. Warnings always stay put.
+    if (opts && opts.copied) stack.querySelectorAll('.toast-copied').forEach((t) => t.remove());
     const el = document.createElement('div');
-    el.className = 'toast' + (opts && opts.warn ? ' toast-warn' : '');
+    el.className = 'toast' + (opts && opts.warn ? ' toast-warn' : '') + (opts && opts.copied ? ' toast-copied' : '');
     el.innerHTML = `<span aria-hidden="true">${opts && opts.warn ? '!' : '&#10022;'}</span><span>${S.escapeHTML(message)}</span>`;
     stack.appendChild(el);
     window.setTimeout(() => {
@@ -420,6 +423,11 @@
     return false;
   }
 
+  function getPackSections(rawPack) {
+    const SI = window.SheetImport;
+    return SI && SI.listPostingPackSections ? SI.listPostingPackSections(rawPack) : [];
+  }
+
   function buildPostNowChecklist(post) {
     const p = post || {};
     const notes = String(p.notes || '').trim();
@@ -500,6 +508,17 @@
     if (hook && hook.toLowerCase() !== String(p.title || '').trim().toLowerCase()) {
       pushStep('hook', 'Opening Hook', hook);
     }
+
+    // Anything else in the Sheet's posting pack (replies, extra captions...) gets
+    // its own Copy button too. To-do style parts are for reading, not pasting.
+    const readOnlyPart = /^(before|after) posting|^cover\b|^shot list|^brand brief|^notes$|\blink$/i;
+    const usedValues = new Set(copySteps.map((st) => st.value));
+    getPackSections(p.postingPackRaw).forEach((sec, i) => {
+      if (readOnlyPart.test(sec.heading) || usedValues.has(sec.body)) return;
+      if (sec.field && String(p[sec.field] || '').trim()) return;
+      usedValues.add(sec.body);
+      pushStep(`pack_${i}`, sec.heading, sec.body);
+    });
 
     return {
       notes,
@@ -1658,7 +1677,7 @@
   }
 
   /* ========================================================================
-     3. POSTING PACK MODAL (9 fields + Copy + Copy All + Warnings + Prompter)
+     3. POSTING PACK MODAL (9 fields + Copy each + Warnings + Prompter)
      ======================================================================== */
   const PACK_FIELDS = [
     { key: 'hook', label: 'Hook', rows: 2, placeholder: 'The scroll-stopping first line...' },
@@ -1792,7 +1811,7 @@
             <div class="pack-actions-bar">
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
                 <button type="button" class="btn btn-primary btn-sm" id="editVideoPackBtn">Edit a Video</button>
-                <button type="button" class="btn btn-blue-soft btn-sm" id="copyAllPackBtn">Copy All Fields</button>
+                <button type="button" class="btn btn-blue-soft btn-sm" id="copyPiecesBtn">Copy Piece by Piece</button>
                 <button type="button" class="btn btn-soft btn-sm" id="openTeleprompterBtn">&#9654; Open Teleprompter</button>
               </div>
               <span style="font-size:0.78rem;font-weight:700;color:var(--color-brown-soft);">Tip: Changes save when you click ${isNew ? 'Add to Calendar' : 'Save Post'}</span>
@@ -1826,7 +1845,7 @@
                     ${f.isHashtags ? `<span class="counter-pill" id="count_hashtags">0 / 5 hashtags</span>` : ''}
                     ${f.isAlt ? `<span class="counter-pill" id="count_altText">0 / 300 chars</span>` : ''}
                     ${f.key !== 'productLink' ? `<button type="button" class="btn btn-blue-soft btn-sm" data-birdie-field="${f.key}" data-birdie-label="${S.escapeHTML(f.label)}" title="Ask Lark to draft or punch up ${S.escapeHTML(f.label)}">&#10022; Lark</button>` : ''}
-                    <button type="button" class="btn btn-soft btn-sm" data-copy-field="${f.key}">Copy</button>
+                    <button type="button" class="btn btn-primary btn-sm pack-copy-btn" data-copy-field="${f.key}" aria-label="Copy ${S.escapeHTML(f.label)}">Copy</button>
                   </div>
                 </div>
                 ${
@@ -1845,15 +1864,22 @@
                 ? `
                   <details class="tucked-away-box" open style="margin-top:4px;">
                     <summary>
-                      <span>Full Posting Pack from Sheet (Read-Only)</span>
+                      <span>Everything from Your Sheet</span>
                       <span aria-hidden="true">&#9662;</span>
                     </summary>
                     <div class="tucked-away-body" style="flex-direction:column;gap:8px;">
-                      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                        <span style="font-size:0.78rem;font-weight:700;color:var(--color-brown-mid);">Includes all platform captions, replies &amp; before-posting notes from your Sheet.</span>
-                        <button type="button" class="btn btn-soft btn-sm" id="copyRawPostingPackBtn">Copy Full Pack</button>
-                      </div>
-                      <pre style="margin:0;white-space:pre-wrap;word-break:break-word;font-family:inherit;font-size:0.84rem;line-height:1.45;background:var(--color-cream);border:1px solid var(--color-tan);border-radius:10px;padding:10px;max-height:260px;overflow:auto;">${S.escapeHTML(draft.postingPackRaw)}</pre>
+                      ${getPackSections(draft.postingPackRaw)
+                        .map(
+                          (sec, i) => `
+                        <div class="pack-section">
+                          <div class="pack-field-head">
+                            <span class="pack-section-title">${S.escapeHTML(sec.heading)}</span>
+                            <button type="button" class="btn btn-primary btn-sm pack-copy-btn" data-copy-section="${i}" aria-label="Copy ${S.escapeHTML(sec.heading)}">Copy</button>
+                          </div>
+                          <div class="pack-section-body">${S.escapeHTML(sec.body)}</div>
+                        </div>`
+                        )
+                        .join('')}
                     </div>
                   </details>
                 `
@@ -1887,13 +1913,27 @@
       modalRoot.innerHTML = '';
     };
 
-    const copyRawBtn = document.getElementById('copyRawPostingPackBtn');
-    if (copyRawBtn) {
-      copyRawBtn.addEventListener('click', async () => {
-        await S.copyText(draft.postingPackRaw || '');
-        showToast('Full Posting Pack copied!');
+    // One Copy button = one clean piece of text, with no label attached.
+    const copyFromButton = async (btn, text) => {
+      const copiedOk = await S.copyText(text);
+      if (!copiedOk) {
+        showToast("Couldn't copy. Press and hold the text.", { warn: true, duration: 4000 });
+        return;
+      }
+      btn.textContent = 'Copied!';
+      showToast(B.Brain.getMessage('copied_field'), { copied: true, duration: 1400 });
+      window.setTimeout(() => {
+        if (btn.isConnected) btn.textContent = 'Copy';
+      }, 1200);
+    };
+
+    const packSections = getPackSections(draft.postingPackRaw);
+    modalRoot.querySelectorAll('[data-copy-section]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sec = packSections[Number(btn.dataset.copySection)];
+        if (sec) copyFromButton(btn, sec.body);
       });
-    }
+    });
 
     const readForm = () => {
       const data = Object.assign({}, draft, {
@@ -2141,11 +2181,11 @@
           }
           if (key) checkedPostNowSteps.add(key);
           if (badgeType === 'affiliate') {
-            showToast('Copied affiliate link!');
+            showToast('Copied affiliate link!', { copied: true, duration: 1400 });
           } else if (badgeType === 'not-affiliate') {
             showToast('Copied plain Walmart link (not affiliate).', { warn: true, duration: 3600 });
           } else {
-            showToast('Link copied!');
+            showToast('Link copied!', { copied: true, duration: 1400 });
           }
           renderPostItNowPanel();
         });
@@ -2162,7 +2202,7 @@
             return;
           }
           checkedPostNowSteps.add(stepId);
-          showToast(`Copied ${step.label}!`);
+          showToast(`Copied: ${step.label}`, { copied: true, duration: 1400 });
           renderPostItNowPanel();
         });
       });
@@ -2355,33 +2395,15 @@
           showToast('Nothing to copy in that field yet.', { warn: true });
           return;
         }
-        await S.copyText(val);
-        btn.textContent = 'Copied!';
-        showToast(B.Brain.getMessage('copied_field'));
-        window.setTimeout(() => {
-          if (btn.isConnected) btn.textContent = 'Copy';
-        }, 1200);
+        await copyFromButton(btn, val.trim());
       });
     });
 
-    // Copy All button
-    document.getElementById('copyAllPackBtn').addEventListener('click', async () => {
-      const data = readForm();
-      const lines = [
-        `POST: ${data.title}`,
-        `DATE: ${data.date} | ${data.platform} | ${getPostType(data.postTypeId).label} | ${data.pillar} | ${data.status}`,
-        ''
-      ];
-      PACK_FIELDS.forEach((f) => {
-        const v = (data[f.key] || '').trim();
-        if (v) {
-          lines.push(`${f.label.toUpperCase()}:`);
-          lines.push(v);
-          lines.push('');
-        }
-      });
-      await S.copyText(lines.join('\n').trim());
-      showToast(B.Brain.getMessage('copied_all'));
+    // Copy Piece by Piece: opens the Post It Now list, one Copy button per part
+    document.getElementById('copyPiecesBtn').addEventListener('click', () => {
+      setPackMode('post-now');
+      const panel = document.getElementById('postItNowPanel');
+      if (panel && panel.scrollIntoView) panel.scrollIntoView({ block: 'start' });
     });
 
     // Teleprompter button
