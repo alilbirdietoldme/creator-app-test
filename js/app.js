@@ -569,7 +569,9 @@
     const mount = document.getElementById('mainContent');
     const scrubberHost = document.getElementById('scrubberHost');
     const brollHost = document.getElementById('brollHost');
+    const quickCutHost = document.getElementById('quickCutHost');
     if (!mount) return;
+    if (quickCutHost) quickCutHost.hidden = ui.view !== 'quickcut';
 
     if (ui.view !== 'calendar') {
       mount.__refreshCalendarResults = null;
@@ -597,6 +599,14 @@
       return;
     }
 
+    if (ui.view === 'quickcut' && window.QuickCut && quickCutHost) {
+      mount.hidden = true;
+      if (scrubberHost) scrubberHost.hidden = true;
+      if (brollHost) brollHost.hidden = true;
+      window.QuickCut.mount(quickCutHost);
+      return;
+    }
+
     mount.hidden = false;
     if (scrubberHost) scrubberHost.hidden = true;
     if (brollHost) {
@@ -614,6 +624,8 @@
       window.BusinessTools.renderIdeasBankView(mount);
     } else if (ui.view === 'boards' && window.BusinessTools) {
       window.BusinessTools.renderBoardsView(mount);
+    } else if (ui.view === 'cgu' && window.CGU) {
+      window.CGU.render(mount);
     } else if (ui.view === 'pinboard' && window.PinBoard) {
       window.PinBoard.render(mount);
     } else if (ui.view === 'results' && window.BusinessTools) {
@@ -898,6 +910,12 @@
             <div class="more-menu-grid">
               <button type="button" class="more-menu-btn" data-jump="pinboard">
                 <span>My Board</span>
+              </button>
+              <button type="button" class="more-menu-btn" data-jump="quickcut">
+                <span>Quick Cut</span>
+              </button>
+              <button type="button" class="more-menu-btn" data-jump="cgu">
+                <span>CGU</span>
               </button>
               <button type="button" class="more-menu-btn" data-jump="ideas">
                 <span>Parking Lot</span>
@@ -4570,6 +4588,7 @@
     }
     if (nextView === 'scrubber' && window.HomeHub && window.HomeHub.isFilming && window.HomeHub.isFilming()) nextView = 'today';
     if (ui.view === 'pinboard' && window.PinBoard) window.PinBoard.leave();
+    if (ui.view === 'quickcut' && nextView !== 'quickcut' && window.QuickCut) window.QuickCut.leave();
     ui.view = nextView;
     renderAll();
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -4660,6 +4679,7 @@
   // Boot!
   bindGlobalEvents();
   renderAll();
+  if (window.LarkOpening && window.HomeHub && window.HomeHub.isFilming()) window.LarkOpening.play();
 
   if (window.CloudSync) {
     window.CloudSync.initAutoSync(appState, (remoteData) => {

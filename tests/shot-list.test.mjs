@@ -1,0 +1,27 @@
+/* Film today: reads real calendar notes. Run with: node tests/shot-list.test.mjs */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+const window = {};
+vm.runInNewContext(fs.readFileSync(new URL('../js/shot-list.js', import.meta.url), 'utf8'), { window, JSON });
+const { parse, pick } = window.ShotList;
+const n = (t) => parse(t).shots.length;
+const a = parse('TREND.\n\nFILM (about 15 seconds, no face): lamp on, room dim.\n1) Black screen.\n2) Slow look at the home tiles.\n3) Back to home so it loops.\n\nEDIT: one line of text.\n\nPRIVACY: hide 1) email 2) names');
+assert.deepEqual([...a.shots], ['Black screen.', 'Slow look at the home tiles.', 'Back to home so it loops.']);
+assert.equal(a.tip, 'About 15 seconds, no face. Lamp on, room dim.');
+const b = parse('FILM: no talking, straight face.\n1) FRONT: laptop at the bottom.\n2) SIDE: turned a little.\nPlay the song out loud.\n\nEDIT: front angle first.');
+assert.equal(b.shots.length, 2);
+assert.match(b.tip, /Play the song out loud/);
+assert.equal(n('FILM: 1) Hand pushes the bottle. 2) One spray. 3) Ana reacts.\n\nEDIT: say the hook.'), 3);
+assert.equal(n('FILM: phone close, one take. Leave the chest area clear.\n\nPRIVACY: crop it.'), 2);
+assert.equal(n('FILMED (Dec 24): before and after are DONE.\n\nNo filming.'), 0);
+assert.equal(n(''), 0);
+assert.equal(n('FILM: say it slow. Then smile.\n\nWARM-UP / POSSIBLE BLOOPER: "Good evening. I am here."'), 2);
+const post = (id, date, status) => ({ id, date, status, notes: 'FILM: 1) One. 2) Two.' });
+const list = [post('a', '2026-12-30', 'Draft'), post('b', '2027-01-08', 'Idea'), post('c', '2026-12-30', 'Posted'), post('d', '2026-12-31', 'Draft')];
+const ids = (x) => x.map((v) => v.post.id).join('');
+const none = { date: '', add: [], skip: [] };
+assert.equal(ids(pick(list, none, '2026-12-29', '2026-12-31').on), 'ad');
+assert.equal(ids(pick(list, { date: '2026-12-29', add: ['b'], skip: ['a'] }, '2026-12-29', '2026-12-31').on), 'db');
+assert.equal(ids(pick(list, { date: '2026-12-28', add: ['b'], skip: ['a'] }, '2026-12-29', '2026-12-31').on), 'ad');
+console.log('PASS: shots are read from the notes, and today only shows what to film');
