@@ -260,6 +260,7 @@
             </div>
           </div>
         </section>
+        ${window.ShotList ? window.ShotList.html(state) : ''}
         <div class="hub-grid">
           ${tile('hubToday', 'blue', 'Today', todayBody)}
           ${tile('hubMissed', 'ging', 'Did it go out?', missedBody, f.missed.length ? pic('larkhm', 76, 108, 'hub-peek') : '')}
@@ -270,7 +271,7 @@
         <div class="hub-grid">
           ${tile('hubLot', 'must', 'Parking lot', lotBody)}
           ${tile('hubResources', 'blue', 'Resources', resBody, bloom('b6'))}
-          ${tile('hubTools', 'ging', 'Tools', `<div class="hub-chips"><button type="button" class="hub-btn" id="editVideoTodayBtn">Edit a video</button><button type="button" class="hub-btn" data-go="broll">B-roll</button><button type="button" class="hub-btn" data-go="scrubber">Comment scrubber</button><button type="button" class="hub-btn" data-go="focus">Focus mode</button><button type="button" class="hub-btn${isFilming() ? ' hub-btn-deep' : ''}" id="hubFilmBtn" aria-pressed="${isFilming()}">${isFilming() ? 'Done filming' : 'Filming mode'}</button></div>`, pic('bird2', 104, 89, 'hub-bird'))}
+          ${tile('hubTools', 'ging', 'Tools', `<div class="hub-chips"><button type="button" class="hub-btn" id="editVideoTodayBtn">Edit a video</button><button type="button" class="hub-btn" data-go="quickcut">Quick Cut</button><button type="button" class="hub-btn" data-go="cgu">CGU games</button><button type="button" class="hub-btn" id="hubOpeningBtn">Play my opening</button><button type="button" class="hub-btn" data-go="broll">B-roll</button><button type="button" class="hub-btn" data-go="scrubber">Comment scrubber</button><button type="button" class="hub-btn" data-go="focus">Focus mode</button><button type="button" class="hub-btn${isFilming() ? ' hub-btn-deep' : ''}" id="hubFilmBtn" aria-pressed="${isFilming()}">${isFilming() ? 'Done filming' : 'Filming mode'}</button></div>`, pic('bird2', 104, 89, 'hub-bird'))}
         </div>
         <div class="hub-grid hub-grid-two">
           ${tile('hubTop3', 'blue', 'Top 3', `${hub.editTasks || !tasks.length ? `
@@ -304,6 +305,7 @@
     const on = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('click', fn); };
     const each = (sel, fn) => mount.querySelectorAll(sel).forEach((el) => el.addEventListener('click', () => fn(el)));
 
+    if (window.ShotList) window.ShotList.bind(mount, () => render(mount));
     each('[data-go]', (el) => app().switchView(el.dataset.go));
     on('hubFilmBtn', () => setFilming(!isFilming()));
     each('[data-feeds-hide]', () => {
@@ -335,6 +337,7 @@
     on('postNowDeadlineBtn', () => app().openPostingPack(next.post.id, null, null, { mode: 'post-now' }));
     on('hubLarkBtn', () => app().openBirdieChat());
     on('editVideoTodayBtn', () => app().openEditVideo());
+    on('hubOpeningBtn', () => window.LarkOpening.play());
     on('hubTypeBtn', () => app().openQuickCapture());
     on('hubTalkBtn', () => app().openQuickCapture({ talk: true }));
     on('hubEditTasks', () => { hub.editTasks = true; render(mount); });

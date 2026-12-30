@@ -19,6 +19,9 @@
   <link rel="stylesheet" href="css/styles.css?v=12" />
   <link rel="stylesheet" href="css/home.css?v=4" />
   <link rel="stylesheet" href="css/pinboard.css?v=2">
+  <link rel="stylesheet" href="css/quick-cut.css?v=1">
+  <link rel="stylesheet" href="css/cgu.css?v=1">
+  <link rel="stylesheet" href="css/shot-list.css?v=1">
 </head>
 <body>
   <div class="app-shell">
@@ -52,6 +55,20 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5M9 3h6l-1 7 3 3v2H7v-2l3-3-1-7z"/></svg>
           </span>
           <span class="nav-label">My Board</span>
+        </button>
+
+        <button class="nav-item" data-view="quickcut" id="navQuickCut">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.120 15.880M14.470 14.480L20 20M8.120 8.120L12 12"/></svg>
+          </span>
+          <span class="nav-label">Quick Cut</span>
+        </button>
+
+        <button class="nav-item" data-view="cgu" id="navCgu">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9l10-5 10 5-10 5L2 9z"/><path d="M6 11.500V16c0 1.500 3 3 6 3s6-1.500 6-3v-4.500M22 9v6"/></svg>
+          </span>
+          <span class="nav-label">CGU</span>
         </button>
 
         <div class="nav-divider" aria-hidden="true"></div>
@@ -182,6 +199,9 @@
 
       <!-- Persistent Birdie B-Roll Bank host (outside #mainContent so renderAll/sync/tab switches never wipe a half-filled form) -->
       <section class="broll-host" id="brollHost" aria-label="B-roll Library" hidden></section>
+
+      <!-- Quick Cut host (outside #mainContent so a sync never wipes a video you are cutting) -->
+      <section class="quickcut-host" id="quickCutHost" aria-label="Quick Cut" hidden></section>
     </div>
   </div>
 
@@ -234,8 +254,12 @@
   <script src="js/business.js?v=4"></script>
   <script src="js/adhd-helpers.js?v=3"></script>
   <script src="js/edit-video.js?v=3"></script>
-  <script src="js/home.js?v=3"></script>
+  <script src="js/quick-cut.js?v=1"></script>
+  <script src="js/opening.js?v=1"></script>
+  <script src="js/cgu.js?v=1"></script>
+  <script src="js/shot-list.js?v=1"></script>
+  <script src="js/home.js?v=4"></script>
   <script src="js/pinboard.js?v=2"></script>
-  <script src="js/app.js?v=15"></script>
+  <script src="js/app.js?v=16"></script>
 </body>
 </html>
