@@ -973,13 +973,44 @@
     ui.filters = { query: '', platform: '', postTypeId: '', pillar: '', status: kinds.length === 1 ? kinds[0] : '' };
     ui.preSearchState = null;
     ui.calView = 'list';
+    ui.calMode = 'content';
     switchView('calendar');
   }
 
   /* ========================================================================
      2. CONTENT CALENDAR (Month, Week, List + Drag & Drop + Filters)
      ======================================================================== */
+  // The Calendar page has two sides: Content (posts) and My Day (your own schedule).
+  const CAL_MODE_KEY = 'birdie_calendar_mode_v1';
+  function getCalMode() {
+    if (!ui.calMode) {
+      try { ui.calMode = localStorage.getItem(CAL_MODE_KEY) === 'day' ? 'day' : 'content'; } catch (_e) { ui.calMode = 'content'; }
+    }
+    return ui.calMode;
+  }
+  function setCalMode(mode) {
+    ui.calMode = mode;
+    try { localStorage.setItem(CAL_MODE_KEY, mode); } catch (_e) { /* storage blocked */ }
+  }
+  function calModeSwitchHTML() {
+    const btn = (mode, label) => `<button type="button" class="${getCalMode() === mode ? 'active' : ''}" aria-pressed="${getCalMode() === mode}" data-calmode="${mode}">${label}</button>`;
+    return `<div class="segmented cal-mode" role="group" aria-label="Which calendar">${btn('content', 'Content')}${btn('day', 'My Day')}</div>`;
+  }
+  function wireCalModeSwitch(mount) {
+    mount.querySelectorAll('[data-calmode]').forEach((b) => b.addEventListener('click', () => {
+      setCalMode(b.dataset.calmode);
+      renderAll();
+    }));
+  }
+
   function renderCalendarView(mount) {
+    if (getCalMode() === 'day' && window.MyDay) {
+      mount.__refreshCalendarResults = null;
+      window.MyDay.render(mount, calModeSwitchHTML());
+      wireCalModeSwitch(mount);
+      return;
+    }
+
     // Keep #calendarSearchInput focused & mounted if a background Cloud Sync refresh lands while typing
     const existingSearchInp = document.getElementById('calendarSearchInput');
     if (
@@ -1010,6 +1041,7 @@
     mount.innerHTML = `
       <div class="page-header">
         <div>
+          ${calModeSwitchHTML()}
           <h1 class="page-title">Content Calendar</h1>
           <p class="page-subtitle">Click any post to open its Posting Pack, or drag it onto a new date.</p>
         </div>
@@ -1332,6 +1364,7 @@
     mount.__refreshCalendarResults = refreshCalendarResults;
 
     // Bind toolbar controls
+    wireCalModeSwitch(mount);
     document.getElementById('newPostBtn').addEventListener('click', () => openPostingPackModal(null));
     const calImportBtn = document.getElementById('calImportSheetBtn');
     if (calImportBtn) {

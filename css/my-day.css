@@ -1,0 +1,69 @@
+/* My Day. Loaded after home.css and uses its colors. */
+.cal-mode { margin-bottom: 12px; }
+.cal-mode button { min-height: 44px; padding: 6px 20px; font-size: 1rem; }
+.cal-mode button.active { background: var(--deep); color: #fff; }
+.md-paper { background: var(--paper); border-radius: 12px; box-shadow: var(--lift); padding: 20px 22px 26px; color: var(--ink); }
+.md-nav { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.md-nav h2 { font-size: 1.6rem; }
+.md-nav .btn-icon { min-width: 44px; min-height: 44px; }
+.md-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin: 16px 0 18px; }
+.md-day { border: 0; background: none; border-radius: 10px; padding: 8px 2px; min-height: 66px; display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--ink); }
+.md-day span { font-size: .92rem; color: var(--ink-soft); }
+.md-day b { font: 400 1.35rem/1.2 var(--font-display); }
+.md-day i { width: 7px; height: 7px; border-radius: 50%; }
+.md-day i.has { background: var(--rose); }
+.md-day:hover { background: #F4E6CD; }
+.md-day.today b { color: var(--rose); }
+.md-day.on { background: var(--sky); }
+.md-day.on span { color: var(--ink); }
+.md-any { display: grid; gap: 6px; margin-bottom: 18px; }
+.md-any h3 { font-size: 1.15rem; }
+.md-any .md-item { min-height: 48px; }
+.md-empty { margin: 0 0 14px; font-weight: 600; color: var(--ink-soft); }
+.md-grid { position: relative; }
+.md-hour { display: flex; align-items: flex-start; width: 100%; height: 72px; border: 0; border-top: 1px solid #E3CDA6; background: none; text-align: left; padding: 6px 0 0; color: var(--ink-soft); }
+.md-hour span { font-size: .95rem; font-weight: 600; }
+.md-hour:hover { background: #F8ECD6; }
+.md-blocks { position: absolute; inset: 0 0 0 74px; pointer-events: none; }
+.md-blocks .md-item { position: absolute; pointer-events: auto; }
+.md-item { display: flex; align-items: flex-start; border-radius: 9px; overflow: hidden; color: var(--ink); box-shadow: 0 2px 5px rgba(50, 28, 16, .2); }
+.md-sky { background: #BFDDE5; }
+.md-rose { background: #F0C9CD; }
+.md-tan { background: #EBD3A9; }
+.md-rust { background: #EFC3A6; }
+.md-check { flex: none; display: flex; justify-content: center; width: 44px; min-height: 40px; padding-top: 9px; cursor: pointer; }
+.md-check input { width: 22px; height: 22px; margin: 0; accent-color: var(--deep); }
+.md-open { flex: 1; min-width: 0; align-self: stretch; border: 0; background: none; text-align: left; padding: 9px 10px 4px 0; display: flex; flex-direction: column; color: inherit; }
+.md-open b { font-size: 1.08rem; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; }
+.md-open span { font-size: .95rem; }
+.md-item.short .md-open { flex-direction: row; gap: 10px; align-items: baseline; white-space: nowrap; }
+.md-item.done { box-shadow: none; background: #F1E4CB; }
+.md-item.done b { text-decoration: line-through; font-weight: 600; }
+.md-now { position: absolute; left: 66px; right: 0; border-top: 2px solid var(--rose); pointer-events: none; }
+.md-now::before { content: ''; position: absolute; left: -5px; top: -6px; width: 10px; height: 10px; border-radius: 50%; background: var(--rose); }
+.md-hour:focus-visible, .md-day:focus-visible, .md-open:focus-visible, .md-check input:focus-visible { outline: 3px solid var(--deep); outline-offset: -3px; }
+.md-form { display: grid; gap: 16px; }
+.md-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; align-items: end; }
+.md-colors { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.md-colors legend { font-weight: 700; margin-bottom: 6px; }
+.md-colors label { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border-radius: 9px; font-weight: 600; cursor: pointer; }
+.md-colors input { width: 18px; height: 18px; margin: 0; accent-color: var(--deep); }
+.md-note { margin: 0; font-weight: 600; color: var(--ink-soft); }
+@media (max-width: 760px) {
+  .md-paper { padding: 14px 12px 20px; }
+  .md-nav { gap: 6px; }
+  .md-nav h2 { font-size: 1.25rem; flex: 1; text-align: center; }
+  .md-week { gap: 2px; }
+  .md-blocks { left: 62px; }
+  .md-now { left: 56px; }
+}
+.md-help { margin-top: 18px; padding-block: 8px; }
+.md-help summary, .md-many summary { min-height: 44px; display: list-item; padding: 10px 0; font-weight: 700; cursor: pointer; }
+.md-help summary { font: 400 1.2rem/1.3 var(--font-display); }
+.md-help ul { list-style: none; margin: 0; padding: 0 0 10px; }
+.md-help li button { width: 100%; min-height: 46px; border: 0; background: none; color: var(--ink); text-align: left; display: grid; grid-template-columns: 84px 1fr auto; gap: 10px; align-items: baseline; padding: 9px 0; }
+.md-help li button:hover { background: #F8ECD6; }
+.md-help li b { font-weight: 600; }
+.md-help li span, .md-help li em { font-style: normal; color: var(--ink-soft); }
+.md-many .btn { margin-top: 8px; }
+.md-many .md-note { margin-bottom: 8px; }
