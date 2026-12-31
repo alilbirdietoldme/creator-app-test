@@ -306,7 +306,7 @@
     const each = (sel, fn) => mount.querySelectorAll(sel).forEach((el) => el.addEventListener('click', () => fn(el)));
 
     if (window.ShotList) window.ShotList.bind(mount, () => render(mount));
-    each('[data-go]', (el) => app().switchView(el.dataset.go));
+    each('[data-go]', (el) => { if (el.dataset.go === 'calendar') app().ui.calMode = 'content'; app().switchView(el.dataset.go); });
     on('hubFilmBtn', () => setFilming(!isFilming()));
     each('[data-feeds-hide]', () => {
       const hidden = localStorage.getItem(FEEDS_HIDDEN_KEY) === '1';
